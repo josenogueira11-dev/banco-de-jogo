@@ -159,3 +159,33 @@ edit('match.js',"const spin=Math.floor(t*13)%4;",'''const spin=Math.floor(t*13)%
   px(x-1.6*scale,yy+.55*scale,1.1*scale,1.05*scale,'#48525a');
   px(x+.85*scale,yy-1.75*scale,1.05*scale,.85*scale,'#48525a');''')
 edit('sw.js','banco-jogo-v32','banco-jogo-v33')
+
+
+# v3.4: automatic focus, uniform slow playback at 1x, classic football
+p=root/'match.js'
+s=p.read_text()
+a=s.index(" const focus=live?element(")
+b=s.index("\n const callout=",a)
+s=s[:a]+s[b:]
+a=s.index("  const inFocus=focused")
+b=s.index("\n",s.index("const tempo=",a))
+s=s[:a]+"""  const focusTempo=Math.min(...Object.values(tag).map(v=>v[1]).filter(v=>Number.isFinite(v)&&v>0));
+  const tempo=speed===1?Math.min(normal,active?tag[active.kind][1]:focusTempo):active?Math.min(normal,tag[active.kind][1]*(speed>=4?.74:1)):normal;"""+s[b:]
+a=s.index(" function drawBall(")
+b=s.index(" function map(",a)
+s=s[:a]+""" function drawBall(ball,height,t,large=false){
+  const [x,y]=project(...ball),z=Math.max(0,height)*1.12,yy=y-1-z,scale=large?1.18:1;
+  px(x-3.1-z*.08,y-.4,6.2+z*.16,1.8,z>4?'#173c3655':'#163b3899');
+  const rows=['..####..','.##ww##.','#wwwww##','#wwkkww#','#wwkkww#','##wwwwk#','.##gg##.','..####..'];
+  const colors={'#':'#20282c',w:'#f7f7ef',k:'#30373d',g:'#a9b5b4'};
+  const spin=Math.floor(t*10)%4;
+  for(let j=0;j<8;j++)for(let i=0;i<8;i++){
+   let c=rows[j][i];if(c==='.')continue;
+   if(c==='k'&&j<5)c='w';
+   if(j>=2&&j<=5&&i>=2&&i<=5&&((i+spin)%4===1)&&((j+spin)%4<2))c='k';
+   px(x+(i-4)*.85*scale,yy+(j-4)*.85*scale,.85*scale,.85*scale,colors[c]);
+  }
+ }
+"""+s[b:]
+p.write_text(s)
+edit('sw.js','banco-jogo-v33','banco-jogo-v34')
