@@ -43,9 +43,12 @@ jobs:
       - name: Preparar Pages
         uses: actions/configure-pages@v5
       - name: Enviar site
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
+          name: github-pages
           path: ./public
       - name: Publicar
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages
