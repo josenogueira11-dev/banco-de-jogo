@@ -189,3 +189,14 @@ s=s[:a]+""" function drawBall(ball,height,t,large=false){
 """+s[b:]
 p.write_text(s)
 edit('sw.js','banco-jogo-v33','banco-jogo-v34')
+
+
+# v3.5: effective pitch dimensions in normalized coordinates
+edit('pitch.js','const dx=p.tx-p.x,dy=p.ty-p.y,targetDist=D(dx,dy)||1;', 'const dx=p.tx-p.x,dy=p.ty-p.y,targetDist=D(dx*1.25,dy*1.15)||1;')
+edit('pitch.js','if(Math.abs(dx)>2.0||Math.abs(dy)>2.0)continue;', 'if(Math.abs(dx)>1.6||Math.abs(dy)>1.74)continue;')
+edit('pitch.js','if(dist<2){xsum+=dx/dist*(2-dist)*.60;ysum+=dy/dist*(2-dist)*.60}', 'if(dist<1.7){xsum+=dx/dist*(1.7-dist)*.60;ysum+=dy/dist*(1.7-dist)*.60}')
+# Modern proportions and clean pixel clusters, preserving animation atlas
+edit('reference-sprites.js','[.91,1,1.08,1.12,.96][selected.body??1]', '[.76,.81,.86,.90,.80][selected.body??1]')
+edit('reference-sprites.js','[.94,1,1.06,.98,1.1][selected.body??1]', '[.96,1.03,1.08,1.01,1.12][selected.body??1]')
+edit('reference-sprites.js','Math.round(data[i+k]/8)*8','Math.round(data[i+k]/16)*16')
+edit('sw.js','banco-jogo-v34','banco-jogo-v35')
