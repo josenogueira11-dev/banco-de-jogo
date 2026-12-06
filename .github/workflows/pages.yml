@@ -6,6 +6,7 @@ on:
     paths:
       - 'Banco-de-Jogo-v2.6-Codigo-Fonte.zip'
       - '.github/workflows/pages.yml'
+      - 'patches/**'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,11 @@ jobs:
           cp -a source/dist/. public/
           test -f public/index.html
           touch public/.nojekyll
+      - name: Aplicar melhorias gráficas v2.7
+        run: |
+          python3 patches/visual-v27.py
+          node --check public/match.js
+          node --check public/reference-sprites.js
       - name: Preparar Pages
         uses: actions/configure-pages@v5
       - name: Enviar site
