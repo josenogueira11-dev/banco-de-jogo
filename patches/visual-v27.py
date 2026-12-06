@@ -41,3 +41,42 @@ edit('reference-sprites.js',[
 edit('style.css',[('max-height:44vh;object-fit:contain','max-height:60vh;object-fit:contain')])
 edit('sw.js',[('banco-jogo-v17','banco-jogo-v18')])
 print('Banco de Jogo v2.7: visual patch applied')
+
+edit('match.js',[
+ ('const tempo=focused&&active?Math.min(normal,tag[active.kind][1]*(speed>=4?.74:1)):normal;', 'const inFocus=focused&&!!active;\n  const tempo=inFocus?Math.min(normal,tag[active.kind][1]*(speed>=4?.74:1)):normal*(speed===1?.85:1);')
+])
+edit('reference-sprites.js',[
+ ("+selected.look;", "+selected.look+':'+selected.hair;"),
+ ('look:hash%16,body:', 'look:hash%16,hair:(hash>>>16)%8,body:'),
+ ('  if(cache.size>=448)resetUniforms();', '''  // Locate the head by its uppermost warm skin pixels, then alter the hair silhouette.
+  let top=f.h,left=f.w,right=-1;
+  for(let y=0;y<f.h;y++)for(let x=0;x<f.w;x++){
+   const i=(y*f.w+x)*4,r=data[i],g=data[i+1],b=data[i+2];
+   if(data[i+3]&&r>g+8&&g>b+5&&r>=72){top=Math.min(top,y);}
+  }
+  if(top>=5&&top<f.h-12){
+   for(let y=top;y<Math.min(top+7,f.h);y++)for(let x=0;x<f.w;x++){
+    const i=(y*f.w+x)*4,r=data[i],g=data[i+1],b=data[i+2];
+    if(data[i+3]&&r>g+8&&g>b+5&&r>=72){left=Math.min(left,x);right=Math.max(right,x);}
+   }
+   if(right-left>=3&&right-left<=20){
+    const mid=Math.round((left+right)/2), style=selected.hair;
+    const hair=[[48,32,24],[24,24,28],[112,80,40],[88,42,24]][Math.floor(selected.look/4)%4];
+    const put=(x,y,c)=>{if(x<0||x>=f.w||y<0||y>=f.h)return;const i=(y*f.w+x)*4;data.set([...c,255],i);};
+    const clear=(x,y)=>{if(x>=0&&x<f.w&&y>=0&&y<f.h)data[(y*f.w+x)*4+3]=0;};
+    if(style===1||style===2){
+     for(let y=top-4;y<top+1;y++)for(let x=left-2;x<=right+2;x++)if(y<top-1)clear(x,y);
+     for(let x=left;x<=right;x++)put(x,top-1,style===1?[104,72,48]:hair);
+    }else if(style>=3){
+     for(let x=left;x<=right;x++){
+      const d=Math.abs(x-mid), span=Math.max(1,(right-left)/2);
+      const h=style===3?(d<span*.5?4:1):style===4?(x%3===0?4:2):style===5?(d<span*.7?5:3):style===6?(x<mid?4:2):(d<span*.35?5:1);
+      for(let y=top-h;y<top;y++)put(x,y,y===top-h?[32,26,24]:hair);
+     }
+    }
+   }
+  }
+  if(cache.size>=448)resetUniforms();''')
+])
+edit('sw.js',[('banco-jogo-v18','banco-jogo-v19')])
+print('v2.8: hairstyles and independent non-focus speed')
