@@ -131,3 +131,31 @@ edit('app.js',"choicePos('market-filter',fMarket)+panel", """choicePos('market-f
 edit('app.js',"p.age+' anos · '+H(o.free", "p.age+' anos · '+H(E.profileName(p))+' · '+H(o.free")
 edit('app.js',"if(el.id==='formation'", "if(el.id==='behaviour-filter'){behaviourFilter=el.value;render()}else if(el.id==='formation'")
 edit('sw.js','banco-jogo-v19','banco-jogo-v32')
+
+
+# v3.3: continuous parries and dead-ball presentation
+edit('pitch.js','if(r()<.48*parry){touchBy=p;flight=null;skipTouchUntil=tick+3;mustTouch=null;const to=gx(from.i);ball.vx=(to-ball.x+dir(from.i)*1.6)*1.18;ball.vy=((ball.y<32?22:42)-ball.y)*1.23;return}', '''if(r()<.48*parry){
+      touchBy=p;flight=null;skipTouchUntil=tick+3;mustTouch=null;
+      const side=ball.y<32?-1:1, incoming=D(ball.vx,ball.vy);
+      ball.vx=dir(from.i)*clamp(incoming*.23,1.1,3.2);
+      ball.vy=side*clamp(incoming*.36,2.1,5.1);
+      if(physical){ball.z=Math.max(.15,receiveHeight*.8);ball.vz=.45+r()*.65;}
+      return;
+     }''')
+edit('pitch.js',"restart('corner',attack,gx(attack),ball.y>32?60:4,9);",'''const exit={x:ball.x,y:ball.y,z:ball.z,vx:ball.vx,vy:ball.vy};
+    restart('corner',attack,gx(attack),ball.y>32?60:4,12);
+    kick.retrieval={...exit,start:tick};
+    ball.x=exit.x;ball.y=exit.y;ball.z=exit.z;''')
+edit('pitch.js','const run=kick;','''const run=kick;
+   if(run.retrieval){
+    const a=run.retrieval,age=tick-a.start,side=run.x>50?1:-1;
+    const ox=clamp(a.x+side*Math.min(1.6,Math.abs(a.vx)*.6),1,99);
+    const oy=clamp(a.y+a.vy*.5,1,63);
+    if(age<=3){const t=1-Math.pow(1-age/3,2);ball.x=a.x+(ox-a.x)*t;ball.y=a.y+(oy-a.y)*t;ball.z=a.z*(1-t);}
+    else {const t=clamp((age-3)/7,0,1),u=t*t*(3-2*t);ball.x=ox+(run.x-ox)*u;ball.y=oy+(run.y-oy)*u;ball.z=0;}
+   }''')
+edit('match.js','z=Math.max(0,height-2)*1.12','z=Math.max(0,height)*1.12')
+edit('match.js',"const spin=Math.floor(t*13)%4;",'''const spin=Math.floor(t*13)%4;
+  px(x-1.6*scale,yy+.55*scale,1.1*scale,1.05*scale,'#48525a');
+  px(x+.85*scale,yy-1.75*scale,1.05*scale,.85*scale,'#48525a');''')
+edit('sw.js','banco-jogo-v32','banco-jogo-v33')
