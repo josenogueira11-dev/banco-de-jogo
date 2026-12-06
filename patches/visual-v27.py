@@ -209,3 +209,68 @@ edit('sw.js','banco-jogo-v35','banco-jogo-v36')
 # v3.7: restore drawn animation atlas pending replacement, increase 1x
 edit('match.js','speed===1?Math.min(normal,active?tag[active.kind][1]:focusTempo)','speed===1?Math.min(normal,active?tag[active.kind][1]:focusTempo)*1.15')
 edit('sw.js','banco-jogo-v36','banco-jogo-v37')
+
+
+# v3.8: use approved drawn frames, stored as compressed indexed pixels.
+import base64,lzma,json
+data=lzma.decompress(base64.b64decode(Path('assets/modern-tiles.b64').read_text()))
+assert len(data)==31*24*30
+p=root/'reference-sprites.js'
+s=p.read_text()
+a=s.index(' function draw(ctx,selected,x,y,scale){')
+b=s.index('\n load();',a)
+s=s[:a]+''' const modernPixels=Uint8Array.from(atob("'''+base64.b64encode(data).decode()+'''"),c=>c.charCodeAt(0));
+ const modernPalette=['000000','15151c','303039','545461','8f919d','c4c6ce','f1f2f3','35221b','503021','72452b','9b633e','c17b48','edaa6a','ffd099','a45b33','d98a50','f0bb83','ffdfb3','102f65','18478f','2868c2','458be0','86b8f5','5c3a04','a06b06','dba00c','f8ca20','ffe67b'].map(h=>rgb('#'+h));
+ const sequences={idle:[1],walk:[4,5,6,7,8,9],run:[4,5,6,7,8,9],kick:[13,14,15,16],slide:[17,18],fall:[17,18],header:[19],jump:[19],tackle:[17,18],block:[1],celebrate:[20]};
+ const keeperSequences={idle:[22],walk:[25,26,25,24],run:[25,26,25,24],dive:[26,27,28],scoop:[28,24],hold:[24],distribute:[24,29,25],punt:[24,30],kick:[24,30],fall:[28,24],block:[24],tackle:[26],celebrate:[21]};
+ const modernCache=new Map();
+ function draw(ctx,selected,x,y,scale){
+  if(!selected||!available())return null;
+  const keeper=selected.kit.startsWith('keeper'),action=selected.action;
+  const f=selected.frame, direction=selected.direction||'E';
+  // Original selector retains event timing and contact-frame semantics.
+  const seq=(keeper?keeperSequences:sequences)[action];
+  if(!seq||action==='throwReady'||action==='throw'){
+   const p=atlas.pivot,w=Math.round(f.w*scale),h=Math.round(f.h*scale),dx=Math.round(x-p.x*w/f.w),dy=Math.round(y-p.y*h/f.h),r=colored(selected);
+   ctx.drawImage(r?.canvas||image,r?.x??f.x,r?.y??f.y,f.w,f.h,dx,dy,w,h);
+   const ball=f.ballOffset;return {socket:ball?{x:dx+(p.x+ball.x)*w/f.w,y:dy+(p.y+ball.y)*h/f.h}:null};
+  }
+  const clips=atlas.variants[selected.kit].animations[action];
+  const clip=clips?.[direction]||clips?.E;
+  const fraction=selected.index/Math.max(1,(clip?.frames.length||1)-1);
+  let id=seq[Math.min(seq.length-1,Math.floor(fraction*seq.length))];
+  if(direction==='N'&&['idle','walk','run'].includes(action))id=keeper?23:3;
+  const u=selected.uniform?.colors|| (keeper?['#edb82b','#a97716','#edb82b','#f2d86c']:selected.kit==='away'?['#b92c39','#791f28','#eeeef0','#b92c39']:['#3069c4','#20448d','#ffffff','#3069c4']);
+  const key=id+':'+u.join(':')+':'+selected.look;
+  let tile=modernCache.get(key);
+  if(!tile){
+   tile=buffer(24,30);if(!tile.ctx)return null;
+   const pixels=tile.ctx.createImageData(24,30),main=rgb(u[0]),dark=rgb(u[1]),shorts=rgb(u[2]),socks=rgb(u[3]);
+   for(let j=0;j<720;j++){
+    const n=modernPixels[id*720+j];if(!n)continue;
+    let col=modernPalette[n];
+    if(n>=18){
+     const shade=keeper?(n-23)/4:(n-18)/4;
+     const row=Math.floor(j/24), garment=row>=24?socks:row>=19?shorts:main;
+     col=shade<.5?blend(dark,garment,Math.max(0,shade*2)):blend(garment,[245,245,245],(shade-.5)*.8);
+    }else if(n>=11&&n<=17){
+     const tone=[1,.85,.69,.52][selected.look%4];col=col.map(v=>Math.round(v*tone));
+    }else if(n>=7&&n<=10){
+     const tone=[1,.65,1.35,.95][Math.floor(selected.look/4)%4];col=col.map(v=>Math.min(255,Math.round(v*tone)));
+    }
+    pixels.data.set([...col,255],j*4);
+   }
+   tile.ctx.putImageData(pixels,0,0);
+   if(modernCache.size>512)modernCache.clear();
+   modernCache.set(key,tile);
+  }
+  const w=Math.round(36*scale*1.65),h=Math.round(45*scale*1.65),dx=Math.round(x-w/2),dy=Math.round(y-h*29/30);
+  ctx.save();ctx.imageSmoothingEnabled=false;
+  if(direction==='W'){ctx.translate(dx+w,dy);ctx.scale(-1,1);ctx.drawImage(tile.canvas,0,0,w,h);}
+  else ctx.drawImage(tile.canvas,dx,dy,w,h);
+  ctx.restore();
+  const ball=f.ballOffset;return {socket:ball?{x:x+(direction==='W'?-1:1)*w*.15,y:y-h*.46}:null};
+ }'''+s[b:]
+s=s.replace('return {kit,action,index,frame:clip.frames[index],uniform:player.uniform,source,paint,','return {kit,action,index,direction,frame:clip.frames[index],uniform:player.uniform,source,paint,')
+p.write_text(s)
+edit('sw.js','banco-jogo-v37','banco-jogo-v38')
