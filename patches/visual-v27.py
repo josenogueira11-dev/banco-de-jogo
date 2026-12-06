@@ -213,8 +213,11 @@ edit('sw.js','banco-jogo-v36','banco-jogo-v37')
 
 # v3.8: use approved drawn frames, stored as compressed indexed pixels.
 import base64,lzma,json
-data=lzma.decompress(base64.b64decode(Path('assets/modern-tiles.b64').read_text()))
-assert len(data)==31*24*30
+import hashlib
+encoded=Path('assets/modern-tiles-hd.b64').read_bytes()
+assert hashlib.sha256(encoded).hexdigest()=='d44db3d40636edf5c12dec4644c2e9a27cae3ba2e369942cf9bb95ad85bf62ca'
+data=lzma.decompress(base64.b64decode(encoded))
+assert len(data)==31*36*45
 p=root/'reference-sprites.js'
 s=p.read_text()
 a=s.index(' function draw(ctx,selected,x,y,scale){')
@@ -244,14 +247,14 @@ s=s[:a]+''' const modernPixels=Uint8Array.from(atob("'''+base64.b64encode(data).
   const key=id+':'+u.join(':')+':'+selected.look;
   let tile=modernCache.get(key);
   if(!tile){
-   tile=buffer(24,30);if(!tile.ctx)return null;
-   const pixels=tile.ctx.createImageData(24,30),main=rgb(u[0]),dark=rgb(u[1]),shorts=rgb(u[2]),socks=rgb(u[3]);
-   for(let j=0;j<720;j++){
-    const n=modernPixels[id*720+j];if(!n)continue;
+   tile=buffer(36,45);if(!tile.ctx)return null;
+   const pixels=tile.ctx.createImageData(36,45),main=rgb(u[0]),dark=rgb(u[1]),shorts=rgb(u[2]),socks=rgb(u[3]);
+   for(let j=0;j<1620;j++){
+    const n=modernPixels[id*1620+j];if(!n)continue;
     let col=modernPalette[n];
     if(n>=18){
      const shade=keeper?(n-23)/4:(n-18)/4;
-     const row=Math.floor(j/24), garment=row>=24?socks:row>=19?shorts:main;
+     const row=Math.floor(j/36), garment=row>=36?socks:row>=28?shorts:main;
      col=shade<.5?blend(dark,garment,Math.max(0,shade*2)):blend(garment,[245,245,245],(shade-.5)*.8);
     }else if(n>=11&&n<=17){
      const tone=[1,.85,.69,.52][selected.look%4];col=col.map(v=>Math.round(v*tone));
@@ -264,7 +267,7 @@ s=s[:a]+''' const modernPixels=Uint8Array.from(atob("'''+base64.b64encode(data).
    if(modernCache.size>512)modernCache.clear();
    modernCache.set(key,tile);
   }
-  const w=Math.round(36*scale*1.65),h=Math.round(45*scale*1.65),dx=Math.round(x-w/2),dy=Math.round(y-h*29/30);
+  const w=Math.round(36*scale*1.73),h=Math.round(45*scale*1.73),dx=Math.round(x-w/2),dy=Math.round(y-h*43/45);
   ctx.save();ctx.imageSmoothingEnabled=false;
   if(direction==='W'){ctx.translate(dx+w,dy);ctx.scale(-1,1);ctx.drawImage(tile.canvas,0,0,w,h);}
   else ctx.drawImage(tile.canvas,dx,dy,w,h);
@@ -274,3 +277,9 @@ s=s[:a]+''' const modernPixels=Uint8Array.from(atob("'''+base64.b64encode(data).
 s=s.replace('return {kit,action,index,frame:clip.frames[index],uniform:player.uniform,source,paint,','return {kit,action,index,direction,frame:clip.frames[index],uniform:player.uniform,source,paint,')
 p.write_text(s)
 edit('sw.js','banco-jogo-v37','banco-jogo-v38')
+
+# v3.9: higher native sprite resolution and 960x540 match buffer; keep field proportions
+edit('match.js','const W=320,H=180,S=2','const W=320,H=180,S=3')
+edit('match.js','fit*1.04','fit*1.56')
+edit('match.js','const playbackRate=speed=>speed===1?.75:speed;','const playbackRate=speed=>speed===1?.85:speed;')
+edit('sw.js','banco-jogo-v38','banco-jogo-v39')
