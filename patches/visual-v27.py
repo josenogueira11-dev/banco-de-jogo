@@ -80,3 +80,54 @@ edit('reference-sprites.js',[
 ])
 edit('sw.js',[('banco-jogo-v18','banco-jogo-v19')])
 print('v2.8: hairstyles and independent non-focus speed')
+
+from pathlib import Path
+root=Path('public')
+def edit(f,a,b):
+ p=root/f;s=p.read_text();assert a in s,(f,a);p.write_text(s.replace(a,b,1))
+edit('pitch.js','function matchTraits(p,ratings){','''const BEHAVIOURS=['Finalizador','Oportunista','Rematador de longe','Criativo','Driblador','Conservador'];
+function personality(p){
+ if(Array.isArray(p.behaviour)&&p.behaviour.length===6&&p.behaviour.every(Number.isFinite))return p.behaviour.map(v=>clamp(Math.round(v),1,99));
+ let h=2166136261;for(const c of String(p.id))h=Math.imul(h^c.charCodeAt(0),16777619);
+ const base={GR:[20,25,20,45,20,75],DEF:[35,40,40,45,35,65],MED:[48,45,55,70,60,55],AVA:[72,70,55,45,60,35]}[p.pos||p.slot]||[50,50,50,50,50,50];
+ return base.map(v=>{h^=h<<13;h^=h>>>17;h^=h<<5;return clamp(v+(h>>>0)%51-25,1,99)});
+}
+function matchTraits(p,ratings){''')
+edit('pitch.js','const ratings=cfg.version>=6,','const modern=cfg.version>=7,ratings=cfg.version>=6,')
+edit('pitch.js','return {value,path,openness,d};','''return {value:value+(modern?(mode==='posse'?Math.min(path,8)*.7-d*.22:mode==='direto'?forward*.28:0):0),path,openness,d};''')
+edit('pitch.js','const range=Math.abs(gx(p.i)-p.x), angle=Math.abs(p.y-32);','''const range=Math.abs(gx(p.i)-p.x), angle=Math.abs(p.y-32);
+   if(modern&&p.row>0&&held>=2&&(held%3===0||held>=15)&&range<30&&angle<21){
+    const [fin,opp,long,creative,dribble,retain]=personality(p), mode=C[p.i].tactic;
+    const keeper=live(1-p.i).find(o=>o.row===0), target={x:gx(p.i),y:32};
+    const dx=target.x-p.x,dy=target.y-p.y,den=dx*dx+dy*dy||1;
+    let lane=5;for(const o of live(1-p.i).filter(o=>o.row>0)){const t=((o.x-p.x)*dx+(o.y-p.y)*dy)/den;if(t>.08&&t<.98)lane=Math.min(lane,D(o.x-p.x-t*dx,o.y-p.y-t*dy));}
+    const quality=clamp(1-range/35-angle/32,0,1)*.65+Math.min(gap/6,1)*.15+Math.min(lane/4,1)*.15+Math.min(Math.abs((keeper?.y??32)-32)/8,1)*.05;
+    const clear=range<13&&angle<9&&lane>1.3&&gap>1.5;
+    const technical=(range>19?p.longShot:p.finish)/99;
+    const instinct=(range>19?long:held<7?(fin+opp)/2:fin)/99;
+    const tactic=mode==='posse'?.35:mode==='direto'?.7:.5;
+    const score=.45*quality+.25*technical+.20*instinct+.10*tactic;
+    const chance=clear?clamp(.65+score*.35,.65,.95):clamp((score-.40)*.85,0,range>19?.12:.35);
+    if(r()<chance){shoot(p);write();continue;}
+    if(!clear&&gap>3&&held<12&&r()<Math.max(0,(dribble-creative-retain*.25)/180)){write();continue;}
+   }''')
+edit('pitch.js','else if(p.row>0&&decision&&range<29','else if(!modern&&p.row>0&&decision&&range<29')
+edit('pitch.js','else if(held>=27&&p.row>0&&range<26&&angle<19)','else if(held>=27&&p.row>0&&range<(modern?17:26)&&angle<(modern?12:19))')
+edit('pitch.js','return {simulate,traits,FIELD','return {simulate,traits,personality,BEHAVIOURS,FIELD')
+edit('engine.js',"contra:'Contra-ataque'","contra:'Contra-ataque',posse:'Posse de bola',direto:'Jogo direto'")
+edit('engine.js','const {overall,attributes,ATTRIBUTE_KEYS}=PitchAI;','const {overall,attributes,ATTRIBUTE_KEYS,personality,BEHAVIOURS}=PitchAI;\nconst profileName=p=>BEHAVIOURS[personality(p).indexOf(Math.max(...personality(p)))];')
+edit('engine.js','  rows.push({id:p.id','''  if(focus!=='descanso'){const b=personality(p);const k=focus==='tatico'? (s.tactic==='direto'?0:s.tactic==='posse'?5:3):p.pos==='AVA'?0:p.pos==='MED'?4:5;b[k]=clamp(b[k]+1,1,99);p.behaviour=b;}
+  rows.push({id:p.id''')
+edit('engine.js','attrs:attributes(p).map','behaviour:personality(p),attrs:attributes(p).map')
+edit('engine.js','const cfg={version:6','const cfg={version:7')
+edit('engine.js','  p.energy=clamp(Math.round(p.energy+10-cost),45,100);','''  p.energy=clamp(Math.round(p.energy+10-cost),45,100);
+  if(minutes>=45){p.behaviourMinutes=(p.behaviourMinutes||0)+minutes;if(p.behaviourMinutes>=450){p.behaviourMinutes-=450;const b=personality(p),k=b.indexOf(Math.max(...b));b[k]=clamp(b[k]+1,1,99);p.behaviour=b;}}''')
+edit('engine.js','return {LEAGUES,POS,FORM,TACTICS,TRAIN','return {LEAGUES,POS,FORM,TACTICS,TRAIN,personality,BEHAVIOURS,profileName')
+edit('app.js',' experience(p)+',""" experience(p)+
+ '<section class="rating-groups"><h3>Personalidade · '+H(E.profileName(p))+'</h3>'+E.personality(p).map((n,i)=>'<div class="rating-row"><div><span>'+H(E.BEHAVIOURS[i])+'</span><strong>'+n+'</strong></div><div class="rating-meter"><i style="width:'+n+'%"></i></div></div>').join('')+'</section>'+""")
+edit('app.js',"function market(){","let behaviourFilter='Todos';\nfunction market(){")
+edit('app.js',"(fMarket==='Todos'||o.pos===fMarket)","(fMarket==='Todos'||o.pos===fMarket)&&(behaviourFilter==='Todos'||E.profileName(p)===behaviourFilter)")
+edit('app.js',"choicePos('market-filter',fMarket)+panel", """choicePos('market-filter',fMarket)+'<label>Perfil comportamental<select id="behaviour-filter">'+['Todos',...E.BEHAVIOURS].map(v=>'<option '+(v===behaviourFilter?'selected':'')+'>'+H(v)+'</option>').join('')+'</select></label>'+panel""")
+edit('app.js',"p.age+' anos · '+H(o.free", "p.age+' anos · '+H(E.profileName(p))+' · '+H(o.free")
+edit('app.js',"if(el.id==='formation'", "if(el.id==='behaviour-filter'){behaviourFilter=el.value;render()}else if(el.id==='formation'")
+edit('sw.js','banco-jogo-v19','banco-jogo-v32')
