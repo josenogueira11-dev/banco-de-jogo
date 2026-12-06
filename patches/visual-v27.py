@@ -202,52 +202,10 @@ edit('reference-sprites.js','Math.round(data[i+k]/8)*8','Math.round(data[i+k]/16
 edit('sw.js','banco-jogo-v34','banco-jogo-v35')
 
 
-# v3.6: original procedural modern sprites, animated on the existing action timeline
-edit('reference-sprites.js','look:hash%16,hair:', 'direction,look:hash%16,hair:')
-p=root/'reference-sprites.js'
-s=p.read_text()
-a=s.index(' function draw(ctx,selected,x,y,scale){')
-b=s.index('\n load();',a)
-s=s[:a]+''' function draw(ctx,selected,x,y,scale){
-  if(!selected||!available())return null;
-  const {action,index,look,hair,direction,kit}=selected;
-  const f=selected.frame,p=atlas.pivot;
-  const u=selected.uniform||{}, raw=u.color|| (kit.includes('Away')||kit==='away'?'#b93243':'#3267bc');
-  const shirt=typeof raw==='string'&&/^#[0-9a-f]{6}$/i.test(raw)?raw:'#3267bc';
-  const skin=['#f1bc8b','#c88e59','#99613e','#69422f'][look%4];
-  const shade=['#c58a60','#986039','#70452e','#482b20'][look%4];
-  const hc=['#39271e','#24252a','#a87937','#713b25'][Math.floor(look/4)%4];
-  const q=Math.max(.65,scale*2.35), rear=direction==='N', flip=direction==='W'?-1:1;
-  const running=action==='run'||action==='walk', kick=['kick','punt','pass','shoot'].includes(action);
-  const phase=running?Math.sin(index*Math.PI/2):0;
-  ctx.save();ctx.translate(Math.round(x),Math.round(y));ctx.scale(flip*q,q);
-  const rect=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),w,h)};
-  const ink='#222831', shorts='#263449', sock='#e2e8e9';
-  const leg=(x,y,dx,dy)=>{rect(x-1,y,4,5,ink);rect(x,y,2,4,skin);rect(x+dx-1,y+dy+3,4,5,ink);rect(x+dx,y+dy+3,2,3,sock);rect(x+dx-1,y+dy+6,5,2,'#24272d');};
-  if(action==='dive'||action==='slide'){ctx.rotate(action==='dive'?-1.15:-.75);ctx.translate(0,-3);}
-  const stride=Math.round(phase*3);
-  leg(-4,-9,-stride, running? -Math.abs(stride):0);
-  leg(1,-9,kick?5:stride,kick?-4:running?-Math.abs(stride):0);
-  rect(-5,-13,10,5,ink);rect(-4,-13,8,4,shorts);
-  rect(-6,-23,12,11,ink);rect(-5,-22,10,9,shirt);
-  rect(-4,-21,2,7,'#ffffff25');rect(3,-21,2,7,'#00000025');
-  const arm=running?Math.round(phase*2):0;
-  rect(-8,-22+arm,3,7,ink);rect(-7,-21+arm,2,3,shirt);rect(-7,-18+arm,2,3,skin);
-  rect(5,-22-arm,3,7,ink);rect(5,-21-arm,2,3,shirt);rect(5,-18-arm,2,3,skin);
-  rect(-2,-24,4,3,shade);
-  rect(-4,-32,8,9,ink);rect(-3,-31,6,7,skin);rect(2,-29,1,5,shade);
-  if(hair!==1){rect(-4,-33,8,4,hc);rect(-4,-30,2,3,hc);
-   if(hair===3||hair===5)rect(-2,-35,4,3,hc);
-   if(hair===4)for(let i=-4;i<4;i+=2)rect(i,-34,1,2,hc);
-   if(hair===6||hair===7)rect(-5,-31,2,6,hc);
-  }
-  if(rear){rect(-3,-30,6,5,hc);rect(-1,-19,2,4,'#e7e9e9');}
-  else {rect(1,-29,1,1,ink);rect(1,-26,2,1,shade);if(look%5===0)rect(-2,-25,5,1,hc);}
-  ctx.restore();
-  const ball=f.ballOffset;
-  return {socket:ball?{x:x+ball.x*scale,y:y+ball.y*scale}:null};
- }'''+s[b:]
-p.write_text(s)
 edit('pitch.js','const long=v.d>27,','const long=v.d>23,')
 edit('pitch.js','power:high?7.2+v.d*.085:7.9+v.d*.13','power:high?7.2+v.d*.10:7.9+v.d*.15')
 edit('sw.js','banco-jogo-v35','banco-jogo-v36')
+
+# v3.7: restore drawn animation atlas pending replacement, increase 1x
+edit('match.js','speed===1?Math.min(normal,active?tag[active.kind][1]:focusTempo)','speed===1?Math.min(normal,active?tag[active.kind][1]:focusTempo)*1.15')
+edit('sw.js','banco-jogo-v36','banco-jogo-v37')
