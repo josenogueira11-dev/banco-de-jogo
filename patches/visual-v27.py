@@ -47,7 +47,7 @@ edit('match.js',[
 ])
 edit('reference-sprites.js',[
  ("+selected.look;", "+selected.look+':'+selected.hair;"),
- ('look:hash%16,body:', 'look:hash%16,hair:(hash>>>16)%8,body:'),
+ ('look:hash%16,body:', 'look:hash%16,hair:(hash>>>16)%12,hairColor:(hash>>>24)%6,body:'),
  ('  if(cache.size>=448)resetUniforms();', '''  // Locate the head by its uppermost warm skin pixels, then alter the hair silhouette.
   let top=f.h,left=f.w,right=-1;
   for(let y=0;y<f.h;y++)for(let x=0;x<f.w;x++){
@@ -214,10 +214,10 @@ edit('sw.js','banco-jogo-v36','banco-jogo-v37')
 # v3.8: use approved drawn frames, stored as compressed indexed pixels.
 import base64,lzma,json
 import hashlib
-encoded=Path('assets/modern-tiles-hd.b64').read_bytes()
-assert hashlib.sha256(encoded).hexdigest()=='d44db3d40636edf5c12dec4644c2e9a27cae3ba2e369942cf9bb95ad85bf62ca'
+encoded=Path('assets/modern-tiles-v4.b64').read_bytes()
+assert hashlib.sha256(encoded).hexdigest()=='71b5af243a6503bca9815ca69b4cccceae7e83caf7b899b4e72cc29b54c141ca'
 data=lzma.decompress(base64.b64decode(encoded))
-assert len(data)==31*36*45
+assert len(data)==31*48*60
 p=root/'reference-sprites.js'
 s=p.read_text()
 a=s.index(' function draw(ctx,selected,x,y,scale){')
@@ -226,6 +226,78 @@ s=s[:a]+''' const modernPixels=Uint8Array.from(atob("'''+base64.b64encode(data).
  const modernPalette=['000000','15151c','303039','545461','8f919d','c4c6ce','f1f2f3','35221b','503021','72452b','9b633e','c17b48','edaa6a','ffd099','a45b33','d98a50','f0bb83','ffdfb3','102f65','18478f','2868c2','458be0','86b8f5','5c3a04','a06b06','dba00c','f8ca20','ffe67b'].map(h=>rgb('#'+h));
  const sequences={idle:[1],walk:[4,5,6,7,8,9],run:[4,5,6,7,8,9],kick:[13,14,15,16],slide:[17,18],fall:[17,18],header:[19],jump:[19],tackle:[17,18],block:[1],celebrate:[20]};
  const keeperSequences={idle:[22],walk:[25,26,25,24],run:[25,26,25,24],dive:[26,27,28],scoop:[28,24],hold:[24],distribute:[24,29,25],punt:[24,30],kick:[24,30],fall:[28,24],block:[24],tackle:[26],celebrate:[21]};
+ const headBoxes=[[11,8,34,21],[11,9,34,21],[12,9,34,22],[12,10,34,22],[18,15,37,28],[17,14,37,25],[18,17,38,31],[19,16,38,26],[16,14,35,24],[15,15,34,25],[12,12,33,26],[14,14,34,26],[14,11,33,23],[15,16,33,28],[15,15,34,27],[15,16,34,26],[14,16,33,27],[8,25,27,38],[5,29,24,41],[12,19,27,32],[11,14,29,27],[16,6,31,12],[15,6,31,17],[16,6,31,19],[16,14,29,26],[22,13,38,30],[22,23,37,33],[24,26,37,34],[24,26,37,34],[25,11,41,19],[13,8,29,17]];
+ const hairVariants=new Map();
+ function hairstyle(id,style){
+  const k=id*12+style;if(hairVariants.has(k))return hairVariants.get(k);
+  const a=modernPixels.slice(id*2880,(id+1)*2880);
+  if(style===0)return a;
+  const [l,t,r,b]=headBoxes[id],cx=(l+r)/2,hw=(r-l+1)/2,hh=Math.max(1,b-t);
+  const hair=n=>n>=7&&n<=10;
+  const at=(x,y)=>x>=0&&x<48&&y>=0&&y<60?a[y*48+x]:0;
+  const put=(x,y,n)=>{if(x>=0&&x<48&&y>=0&&y<60)a[y*48+x]=n;};
+  const original=a.slice();
+  const isHair=(x,y)=>hair(original[y*48+x]);
+  // Use hand-measured head bounds per pose. Keep skin, eyes and body untouched.
+  if([1,2,3,4,5,11].includes(style)){
+   for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+    if(!isHair(x,y))continue;
+    const d=Math.abs(x-cx)/hw,z=(y-t)/hh;
+    if(style===2){put(x,y,z<.45?16:15);continue;}
+    if(style===1&&z<.35)put(x,y,16);
+    if(style===3&&d>.60&&z>.25)put(x,y, z>.65?15:10);
+    if(style===4&&x<cx-2&&z<.4)put(x,y,16);
+    if(style===5&&z<.35&&(x-l)%4>=2)put(x,y,16);
+    if(style===11&&d>.30&&z<.70)put(x,y,z>.5?15:16);
+   }
+   if([1,2,11].includes(style)){
+    for(let y=Math.max(0,t-2);y<t+Math.max(1,Math.floor(hh*.23));y++)for(let x=l-2;x<=r+2;x++){
+     const n=at(x,y);
+     const d=Math.abs(x-cx)/hw;
+     if((hair(n)||n===1||n===2||n===16)&&(style!==11||d>.30)&&y<t+2)put(x,y,0);
+    }
+    const cut=t+2;
+    for(let x=l;x<=r;x++)if(at(x,cut)!==0&&at(x,cut-1)===0)put(x,cut-1,1);
+   }
+  }
+  // Draw only into clear pixels, never across facial features or kits.
+  const added=[];
+  function extra(x,y,n=8){
+   if(x<1||x>=47||y<1||y>=59)return;
+   if(at(x,y)===0){put(x,y,n);added.push([x,y]);}
+  }
+  if([4,5,6,7,11].includes(style)){
+   for(let x=l;x<=r;x++){
+    const d=Math.abs(x-cx)/hw;
+    const rise=style===4?(x>cx?4:1):style===5?((x-l)%5<2?4:1):style===6?Math.round(5*Math.sqrt(Math.max(0,1-d*d))):style===7?Math.round(2+Math.sin(x*.65)*2):d<.30?5:0;
+    let top=t;while(top<=b&&!isHair(x,top))top++;
+    if(top>b)continue;
+    for(let y=top-rise;y<top;y++)extra(x,y,(x+y)%5===0?10:8);
+   }
+   if(style===6)for(let y=t+3;y<b-2;y++){extra(l-1,y,8);extra(r+1,y,8);}
+  }
+  if([7,8,9,10].includes(style)){
+   const rear=id===3||id===23,back=l+1;
+   if(style===7||style===8||style===10){
+    const len=style===7?4:style===8?10:8;
+    for(let y=b-4;y<=b+len;y++){
+     const width=style===10?2:style===8?4:2;
+     for(let q=0;q<width;q++){extra(back-q-1,y,style===10&&y%3===0?10:8);if(rear)extra(r+q,y,8);}
+    }
+   }
+   if(style===9){
+    for(let y=t+4;y<=b+8;y++){
+     const d=Math.max(0,y-(t+5)),x=l-Math.min(5,Math.round(d*.35));
+     extra(x,y,8);extra(x-1,y,7);extra(x-2,y,9);
+    }
+    extra(l-1,t+5,5);
+   }
+   if(style===10)for(let y=t+2;y<=b;y++)for(let x=l+1;x<r;x++)if(isHair(x,y)&&((x-l+Math.floor(y/3))%5===0))put(x,y,10);
+  }
+  // Outline extensions using the same dark ink as the original sprites.
+  for(const [x,y] of added)for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]])if(at(x+dx,y+dy)===0)put(x+dx,y+dy,1);
+  hairVariants.set(k,a);return a;
+ }
  const modernCache=new Map();
  function draw(ctx,selected,x,y,scale){
   if(!selected||!available())return null;
@@ -244,30 +316,31 @@ s=s[:a]+''' const modernPixels=Uint8Array.from(atob("'''+base64.b64encode(data).
   let id=seq[Math.min(seq.length-1,Math.floor(fraction*seq.length))];
   if(direction==='N'&&['idle','walk','run'].includes(action))id=keeper?23:3;
   const u=selected.uniform?.colors|| (keeper?['#edb82b','#a97716','#edb82b','#f2d86c']:selected.kit==='away'?['#b92c39','#791f28','#eeeef0','#b92c39']:['#3069c4','#20448d','#ffffff','#3069c4']);
-  const key=id+':'+u.join(':')+':'+selected.look;
+  const key=id+':'+u.join(':')+':'+selected.look+':'+selected.hair+':'+selected.hairColor;
   let tile=modernCache.get(key);
   if(!tile){
-   tile=buffer(36,45);if(!tile.ctx)return null;
-   const pixels=tile.ctx.createImageData(36,45),main=rgb(u[0]),dark=rgb(u[1]),shorts=rgb(u[2]),socks=rgb(u[3]);
-   for(let j=0;j<1620;j++){
-    const n=modernPixels[id*1620+j];if(!n)continue;
+   tile=buffer(48,60);if(!tile.ctx)return null;
+   const pixels=tile.ctx.createImageData(48,60),main=rgb(u[0]),dark=rgb(u[1]),shorts=rgb(u[2]),socks=rgb(u[3]);
+   const indexed=hairstyle(id,selected.hair??0);
+   for(let j=0;j<2880;j++){
+    const n=indexed[j];if(!n)continue;
     let col=modernPalette[n];
     if(n>=18){
      const shade=keeper?(n-23)/4:(n-18)/4;
-     const row=Math.floor(j/36), garment=row>=36?socks:row>=28?shorts:main;
+     const row=Math.floor(j/48), garment=row>=48?socks:row>=37?shorts:main;
      col=shade<.5?blend(dark,garment,Math.max(0,shade*2)):blend(garment,[245,245,245],(shade-.5)*.8);
     }else if(n>=11&&n<=17){
      const tone=[1,.85,.69,.52][selected.look%4];col=col.map(v=>Math.round(v*tone));
     }else if(n>=7&&n<=10){
-     const tone=[1,.65,1.35,.95][Math.floor(selected.look/4)%4];col=col.map(v=>Math.min(255,Math.round(v*tone)));
+     const tone=[[1,1,1],[.57,.65,.76],[1.55,1.45,1.20],[1.37,.78,.62],[1.16,1.12,1.04],[.87,1.04,1.27]][selected.hairColor??0];col=col.map((v,k)=>Math.min(255,Math.round(v*tone[k])));
     }
     pixels.data.set([...col,255],j*4);
    }
    tile.ctx.putImageData(pixels,0,0);
-   if(modernCache.size>512)modernCache.clear();
+   if(modernCache.size>384)modernCache.clear();
    modernCache.set(key,tile);
   }
-  const w=Math.round(36*scale*1.73),h=Math.round(45*scale*1.73),dx=Math.round(x-w/2),dy=Math.round(y-h*43/45);
+  const w=Math.round(36*scale*1.73),h=Math.round(45*scale*1.73),dx=Math.round(x-w/2),dy=Math.round(y-h*58/60);
   ctx.save();ctx.imageSmoothingEnabled=false;
   if(direction==='W'){ctx.translate(dx+w,dy);ctx.scale(-1,1);ctx.drawImage(tile.canvas,0,0,w,h);}
   else ctx.drawImage(tile.canvas,dx,dy,w,h);
@@ -283,3 +356,8 @@ edit('match.js','const W=320,H=180,S=2','const W=320,H=180,S=3')
 edit('match.js','fit*1.04','fit*1.56')
 edit('match.js','const playbackRate=speed=>speed===1?.75:speed;','const playbackRate=speed=>speed===1?.85:speed;')
 edit('sw.js','banco-jogo-v38','banco-jogo-v39')
+
+# v4.0: 1280x720 render, preserve scale relative to pitch, 12 hair silhouettes
+edit('match.js','const W=320,H=180,S=3','const W=320,H=180,S=4')
+edit('match.js','fit*1.56','fit*2.08')
+edit('sw.js','banco-jogo-v39','banco-jogo-v40')
