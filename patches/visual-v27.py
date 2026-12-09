@@ -1074,3 +1074,151 @@ for(let seed=1;seed<=16;seed++){
 }
 A.ok(ordinary>0);A.ok(far/samples<.025,'keepers out of area too often: '+far/samples);
 console.log('v4.4: 16 matches; keeper excursions %',100*far/samples,'maximum depth',peak,'goals/match',goals/16,'shots/match',shots/16,'ordinary pass animations',ordinary,'passes',passes);"""],check=True)
+
+
+# v4.5: original cartoon/chibi match presentation; retain engine v9 and older replay formats.
+edit('match.js','Math.max(4.5,tag[active.kind][1]*1.35)','Math.max(3.2,tag[active.kind][1]*1.08)')
+edit('match.js','phase===1?17:13.5','phase===1?11:8.7')
+edit('match.js',"+' · VOXEL';","+' · 3D';")
+p=root/'match-voxel.js';s=p.read_text()
+s=s.replace('/* Banco de Jogo: perspective-projected 3D voxel scene, offline Canvas renderer. */','/* Banco de Jogo: original rounded cartoon players and perspective pitch, offline Canvas renderer. */')
+s=s.replace('const d=.65*(124-y)+.76*(114-z),u=-.76*(y-124)+.65*(z-114);','const d=.472*(107-y)+.8816*(140-z),u=-.8816*(y-107)+.472*(z-140);')
+s=s.replace('640+(x-50)*1450/d,345-u*1450/d','640+(x-50)*1620/d,350-u*1620/d')
+a=s.index('function scene(c,m)');b=s.index('function create(canvas,m)',a)
+s=s[:a]+"""function scene(c,m){
+ c.fillStyle='#283e30';c.fillRect(0,0,W,H);
+ ground(c,-36,-44,172,140,'#466b3d');
+ ground(c,-10,-10,120,84,'#64864a');
+ ground(c,-4,-4,108,72,'#427c39');
+ ground(c,0,0,100,64,'#3f853d');
+ for(let i=0;i<12;i++)ground(c,4+i*92/12,4,92/12,56,i%2?'#4b993d':'#55a344');
+ // Subtle deterministic grass flecks; no per-frame texture cost.
+ for(let i=0;i<3500;i++){
+  const h=hash(i+719),x=4+(h%9200)/100,y=4+((h>>>13)%5600)/100;
+  const q=project(x,y);c.fillStyle=i%3?'#285b2510':'#bce99120';c.fillRect(q[0],q[1],1.4,.8);
+ }
+ const white='#f4f3d9',p=(a,b)=>line(c,a,b,white,2.1);
+ path(c,[[4,4],[96,4],[96,60],[4,60],[4,4]].map(v=>project(...v)),white,2.2);
+ p([50,4],[50,60]);
+ for(const [x,dir] of [[4,1],[96,-1]]){
+  for(const [bx,by] of [[m.boxX,m.boxY],[m.smallX,m.smallY]])path(c,[[x,32-by],[x+dir*bx,32-by],[x+dir*bx,32+by],[x,32+by]].map(v=>project(...v)),white,1.8);
+  const a=Math.acos(clamp((m.boxX-m.spot)/m.rx,-1,1));
+  path(c,Array.from({length:35},(_,i)=>{const t=-a+2*a*i/34;return project(x+dir*(m.spot+m.rx*Math.cos(t)),32+m.ry*Math.sin(t));}),white,1.7);
+ }
+ path(c,Array.from({length:65},(_,i)=>{const a=i*Math.PI/32;return project(50+m.rx*Math.cos(a),32+m.ry*Math.sin(a));}),white,1.8);
+ for(const x of [50,4+m.spot,96-m.spot]){const q=project(x,32);c.beginPath();c.arc(q[0],q[1],1.7,0,Math.PI*2);c.fillStyle=white;c.fill();}
+ // Low stadium surround and advertising, to keep the visual focus on the players.
+ const banners=['#d9d4ae','#496e91','#e5b857','#cee0b3','#aa6656','#5b8c81'];
+ ground(c,-3,-5,106,2,'#bfc4a5');
+ for(let i=0;i<14;i++)meshBox(c,1+i*7.55,-2,0,7.35,.25,.83,banners[i%6]);
+ for(const [x,dir] of [[4,-1],[96,1]]){
+  const lo=32-m.goalY,hi=32+m.goalY,back=x+dir*2.15,ht=2.44;
+  ground(c,Math.min(x,back),lo,Math.abs(back-x),hi-lo,'#2d6d31');
+  for(let j=0;j<=12;j++){const y=lo+(hi-lo)*j/12;line(c,[back,y,0],[back,y,ht*.84],'#e1e6d4',.85);line(c,[back,y,ht*.84],[x,y,ht],'#e1e6d4',.85);}
+  for(let j=0;j<=6;j++){const z=ht*.84*j/6;line(c,[back,lo,z],[back,hi,z],'#e1e6d4',.8);}
+  for(const y of [lo,hi]){line(c,[x,y,0],[x,y,ht],'#fff9e7',2.8);line(c,[x,y,ht],[back,y,ht*.84],'#e9e9d8',1.8);line(c,[back,y,0],[back,y,ht*.84],'#e9e9d8',1.6);}
+  line(c,[x,lo,ht],[x,hi,ht],'#fff9e7',2.8);line(c,[back,lo,ht*.84],[back,hi,ht*.84],'#e9e9d8',1.6);
+ }
+ for(const x of [29,71]){
+  for(let i=0;i<12;i++){const a=x-9+i*1.5;p([a,62],[a+.8,62]);}
+  for(const side of [-1,1])for(let y=62;y<67;y+=1.5)p([x+side*9,y],[x+side*9,y+.8]);
+  meshBox(c,x,69,0,15,2.4,.34,'#c1c6b3');
+  for(let j=0;j<8;j++)meshBox(c,x-6.3+j*1.8,68.3,.34,1.4,.65,.55,'#527486');
+  meshBox(c,x,69,2.2,15.2,2.8,.22,'#d7dbc7');
+ }
+}
+// Projected rounded solids and articulated limbs. A radial lighting gradient is
+// used in browsers; flat shading remains available for headless canvas tests.
+function oval(c,q,rx,ry,col,angle=0,ink=null){
+ rx=Math.max(.4,rx);ry=Math.max(.4,ry);
+ c.beginPath();c.ellipse(q[0],q[1],rx,ry,angle,0,Math.PI*2);
+ if(c.createRadialGradient){
+  const g=c.createRadialGradient(q[0]-rx*.29,q[1]-ry*.34,0,q[0],q[1],Math.max(rx,ry));
+  g.addColorStop(0,shade(col,1.19));g.addColorStop(.63,col);g.addColorStop(1,shade(col,.76));c.fillStyle=g;
+ }else c.fillStyle=col;
+ c.fill();if(ink){c.strokeStyle=ink;c.lineWidth=.65;c.stroke();}
+}
+function capsule(c,a,b,r1,r2,col){
+ const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len;
+ poly(c,[[a[0]+nx*r1,a[1]+ny*r1],[b[0]+nx*r2,b[1]+ny*r2],[b[0]-nx*r2,b[1]-ny*r2],[a[0]-nx*r1,a[1]-ny*r1]],col);
+ oval(c,a,r1,r1,col);oval(c,b,r2,r2,col);
+}
+"""+s[b:]
+a=s.index('  for(const side of [-1,1]){\\n   const b=side*stride',s.index('function player(p,j'))
+b=s.index('  const q=project(x,y,1.35);',a)
+s=s[:a]+"""  const co=Math.cos(yaw),si=Math.sin(yaw),ct=Math.cos(tilt),st=Math.sin(tilt);
+  const world=(a,b,zz)=>{
+   const by=(b*ct+(zz+z)*st)*scale,bz=(-b*st+(zz+z)*ct)*scale;
+   return project(x+a*scale*co-by*si,y+a*scale*si+by*co,bz);
+  };
+  const R=1620/project(x,y)[2]*scale;
+  const bubble=(a,b,zz,rx,ry,col,angle=0,ink=null)=>oval(c,world(a,b,zz),rx*R,ry*R,col,angle,ink);
+  const limb=(a,b,r1,r2,col)=>capsule(c,world(...a),world(...b),r1*R,r2*R,col);
+  // Limbs are attached at hip/shoulder, with animated knee and elbow positions.
+  const sides=[-1,1].sort((a,b)=>world(a*.23,0,0)[2]-world(b*.23,0,0)[2]).reverse();
+  function leg(side){
+   const b=side*stride+(side===1?swing:0)+(fall&&kind==='slide'?side*.22:0);
+   const lift=Math.max(0,side*Math.sin(gait))*.18*motion+(side===1&&shoot?Math.abs(swing)*.24:0);
+   const hip=[side*.24,0,.92],knee=[side*.24,b*.42,.51+lift*.35],ankle=[side*.24,b,.16+lift];
+   limb(hip,knee,.245,.17,kit[2]);limb(knee,[side*.24,b*.63,.39+lift*.6],.15,.135,skin);
+   limb([side*.24,b*.63,.39+lift*.6],ankle,.15,.135,kit[3]);
+   bubble(side*.24,b+.12,.105+lift,.19,.12,'#273033',-yaw*.22);
+  }
+  function arm(side){
+   const raised=goal||throwing||jump,reach=fall||block?.34:holding?.37:raised?.15:-side*stride*.95;
+   const shoulder=[side*.47,0,1.47],elbow=[side*(raised?.70:.63),reach*.55,raised?1.83:1.13],hand=[side*(raised?.76:holding?.30:.65),raised?.15:reach,raised?2.16:holding?1.25:fall?1.22:.86];
+   limb(shoulder,elbow,.18,.13,kit[0]);limb(elbow,hand,.125,.11,skin);
+   bubble(...hand,.14,.15,p.slot==='GR'?'#f0f3e7':skin);
+  }
+  leg(sides[0]);leg(sides[1]);arm(sides[0]);
+  bubble(0,0,.96,.46,.34,kit[2]);
+  bubble(0,0,1.32,.49,.43,kit[0],tilt*.23,shade(kit[0],.72));
+  bubble(0,.27,1.46,.32,.11,kit[1]);
+  arm(sides[1]);
+  // Large rounded head, individual hairstyles, face and ears.
+  bubble(0,0,1.77,.25,.23,skin);
+  bubble(0,0,2.20,.56,.58,skin,tilt*.3,shade(skin,.79));
+  const style=(h>>>16)%8;
+  if(style!==1){
+   bubble(0,-.055,2.50,.565,style===2?.22:style===5?.39:.30,hair);
+   bubble(0,-.32,2.24,.49,style===6?.47:.34,hair);
+   if(style===3)bubble(-.19,.02,2.72,.35,.23,hair,-.25);
+   if(style===4)for(let k=-1;k<=1;k++)bubble(k*.12,-.04,2.71-Math.abs(k)*.06,.14,.22,hair);
+   if(style===5)for(let k=0;k<5;k++)bubble(Math.cos(k*1.26)*.30,Math.sin(k*1.26)*.22,2.66,.25,.25,hair);
+   if(style===6)bubble(0,-.46,2.07,.42,.46,hair);
+   if(style===7){bubble(0,-.47,2.48,.24,.21,hair);bubble(0,-.64,2.11,.16,.37,hair);}
+  }
+  for(const side of [-1,1])bubble(side*.51,0,2.15,.09,.13,skin);
+  // Features on the forward-facing half; never paint eyes on the back of a head.
+  if(co>-.10){
+   for(const side of [-1,1]){bubble(side*.18,.47,2.23,.08,.105,'#fff5df');bubble(side*.18,.51,2.23,.038,.06,'#342c29');}
+   bubble(0,.54,2.12,.085,.075,shade(skin,.92));
+   if((h>>>21)%5===0)bubble(0,.47,1.96,.28,.13,hair);
+  }
+"""+s[b:]
+s=s.replace('1450/p[2]*.21,1.6,4.6','1620/p[2]*.21,1.6,4.6')
+p.write_text(s)
+# Preserve actual physics and existing events; no new random factors.
+p=root/'style.css'
+p.write_text(p.read_text()+'''
+/* v4.5 — clean cartoon match presentation */
+.tv-stage>.tv-view:not(.tv-pixel){background:#466b3d;cursor:crosshair}
+.tv-board{border-radius:8px}
+.voxel-selected,.voxel-team{border-radius:9px}
+''')
+edit('sw.js','banco-jogo-v44','banco-jogo-v45')
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# Exercise cartoon geometry with the same strict finite-coordinate Canvas mock.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),V=require('./public/match-voxel.js');
+let count=0;const ck=(...a)=>{A.ok(a.every(Number.isFinite));count++};
+const c={beginPath(){},closePath(){},moveTo:ck,lineTo:ck,fill(){},stroke(){},fillRect:ck,arc:ck,ellipse:ck,drawImage(){},createRadialGradient(...a){ck(...a);return {addColorStop(){}}}};
+const canvas={dataset:{},getContext:()=>c,addEventListener(){}};
+global.document={createElement:()=>({...canvas,dataset:{}})};
+const draw=V.create(canvas,{boxX:14,boxY:13,smallX:5,smallY:7,goalY:4,spot:10,rx:8,ry:8});
+const players=Array.from({length:22},(_,j)=>({id:j,name:'P'+j,side:j>=11?1:0,slot:j%11===0?'GR':'MED',uniform:{colors:['#ac3434','#733030','#eeeeee','#aaaaaa']}}));
+const pts=players.map((_,j)=>[10+j%11*8,15+Math.floor(j/11)*25]);
+const poses=['pass','shot','header','throw','save','slide','goal','block'];
+for(let i=0;i<poses.length;i++)draw(players,pts.map(([x,y])=>[x+i*.1,y]),[50,32],2+i,i*.1,0,i===4?0:-1,{poses:new Map([[2,{kind:poses[i],age:.5,dx:1}],[0,{kind:'save',age:.7}]]),hands:i===4?0:-1,ballHeight:.4,velocity:players.map(()=>[.5,.1])},2);
+A.ok(count>1000);for(const x of [4,96])for(const y of [4,60]){const q=V.project(x,y);A.ok(q[0]>0&&q[0]<1280&&q[1]>0&&q[1]<720);}
+console.log('v4.5: cartoon renderer, 8 animation states and complete pitch bounds: OK',count);"""],check=True)
