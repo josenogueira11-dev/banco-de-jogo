@@ -1944,3 +1944,194 @@ const scenario={owner:5,positions,launch:{x:50,y:32,power:11,height:0,target:6}}
 const run=version=>P.simulate({version,seed:14173,sides:structuredClone(template)},true,scenario);
 const a=run(11),b=run(12);A.equal(a.precise[44],b.precise[44]);A.equal(a.precise[45],b.precise[45]);
 console.log('v5.1 benchmark (16 matches per version)',JSON.stringify(reports),'real cues',JSON.stringify(Object.fromEntries(['dribble','shield','oriented','firstPass','firstShot','placedShot','lowShot','powerShot'].map(k=>[k,counts[k]||0]))),'pass launch unchanged');"""],check=True)
+
+
+# v5.2 — coordinated team tactics, deterministic and versioned for previous replays.
+edit('engine.js','const cfg={version:12','const cfg={version:13')
+edit('pitch.js','const football=cfg.version>=12,','const collective=cfg.version>=13,football=cfg.version>=12,')
+edit('pitch.js',' const moves=new Map();let freshTouch=null;',''' const moves=new Map();let freshTouch=null;
+ let combination=null,teamPlan=null,transition={side:-1,until:-1,x:50,y:32},lastControl=-1;
+ const collectiveStats={triangles:0,depthRuns:0,overlaps:0,pressPairs:0,counters:0,returnAttempts:0,returnCompleted:0,switches:0};
+ function channelClear(i,a,b){
+  const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy||1;
+  let gap=12;
+  for(const o of live(1-i)){
+   const t=((o.x-a.x)*dx+(o.y-a.y)*dy)/den;
+   if(t>.12&&t<.96)gap=Math.min(gap,D(o.x-a.x-t*dx,o.y-a.y-t*dy));
+  }
+  return gap;
+ }
+ function activeCombination(i){
+  if(!collective||!combination||combination.i!==i||combination.until<tick)return null;
+  const a=ps[combination.from],b=ps[combination.to];
+  if(a.out||b.out||a.id!==combination.fromId||b.id!==combination.toId||kick)return null;
+  return combination;
+ }
+ // Select distinct players and legal destination lanes, once per planning interval.
+ function makeTeamPlan(i,carrier){
+  const side=dir(i),cx=norm(i,carrier.x),line=limitOffside(i),mode=C[i].tactic;
+  const list=live(i).filter(q=>q!==carrier&&q.row>0),opps=live(1-i);
+  const desired=new Map(),used=new Set();
+  const near=nearest(opps,carrier)[0],freeSide=near&&near.y>carrier.y?-1:1;
+  function assign(role,tx,ty,eligible,weight){
+   const legalX=norm(i,clamp(Math.min(tx,line-.85),7,93)),legalY=clamp(ty,6,58);
+   const target={x:legalX,y:legalY};
+   const options=list.filter(q=>!used.has(q.j)&&eligible(q)).map(q=>{
+    const distance=dist(q,target),space=nearest(opps,target)[1];
+    return {q,score:-distance+weight(q)+Math.min(space,6)*.3};
+   }).sort((a,b)=>b.score-a.score||a.q.j-b.q.j);
+   if(!options.length)return false;
+   const q=options[0].q;used.add(q.j);desired.set(q.j,{id:q.id,role,x:legalX,y:legalY});return true;
+  }
+  const quick=transition.side===i&&transition.until>=tick&&mode==='contra';
+  const base=mode==='posse'?6:8;
+  // Two support angles plus a third player ahead; choose by formation and distance.
+  const a=assign('support',cx-base*.65,carrier.y+freeSide*8,q=>q.row>=2,q=>q.row===2?5:0);
+  const b=assign('triangle',cx+3,carrier.y-freeSide*10,q=>q.row>=2,q=>q.row===2?4:0);
+  if(a&&b)collectiveStats.triangles++;
+  if(assign('depth',cx+(quick?17:mode==='direto'?14:10),carrier.y+freeSide*5,q=>q.row===3,q=>(q.pace-60)*.08))collectiveStats.depthRuns++;
+  // Only one wide defender overlaps, with at least two other defenders in cover.
+  const defenders=list.filter(q=>q.row===1),wide=carrier.y<19?-1:carrier.y>45?1:0;
+  if(wide&&cx>43&&cx<79&&defenders.length>=3&&mode!=='contra'){
+   if(assign('overlap',cx+9,wide<0?6.5:57.5,q=>q.row===1&&(q.ay-32)*wide>9,q=>(q.pace-60)*.10))collectiveStats.overlaps++;
+  }
+  if(quick)collectiveStats.counters++;
+  return {i,carrier:carrier.j,id:carrier.id,until:tick+5,half,desired};
+ }''')
+# Clear combination/transition state at dead balls, including half-time and offside.
+edit('pitch.js',' function restart(kind,i,x,y,delay,override=null){',''' function restart(kind,i,x,y,delay,override=null){
+  if(collective){combination=null;teamPlan=null;transition={side:-1,until:-1,x,y};lastControl=-1;}''')
+# Confirm return passes only on actual completed reception (not merely attempted actions).
+edit('pitch.js','  if(friendly&&p.row>0){\n   freshTouch={p:p.j,id:p.id,tick};','''  if(collective){
+   if(lastControl>=0&&lastControl!==p.i){
+    transition={side:p.i,until:tick+7,x:p.x,y:p.y};combination=null;teamPlan=null;
+   }
+   lastControl=p.i;
+   const c=activeCombination(p.i);
+   if(c&&c.returning&&p.j===c.from&&friendly){
+    collectiveStats.returnCompleted++;cue('oneTwo',p,{span:1.6,dx:dir(p.i)});combination=null;
+   }else if(c&&friendly&&p.j!==c.to){combination=null;}
+  }
+  if(friendly&&p.row>0){
+   freshTouch={p:p.j,id:p.id,tick};''')
+# Shape plan updates only when needed; maintain formation while ball is travelling.
+edit('pitch.js','  const possession=owner?.i??kick?.i??flight?.from.i??turnSide;\n  const pressing=', '''  const possession=owner?.i??kick?.i??flight?.from.i??turnSide;
+  if(collective){
+   if(kick||handling){teamPlan=null;}
+   else if(owner&&owner.row>0&&(!teamPlan||teamPlan.i!==owner.i||teamPlan.carrier!==owner.j||teamPlan.id!==owner.id||teamPlan.half!==half||teamPlan.until<tick))teamPlan=makeTeamPlan(owner.i,owner);
+   else if(teamPlan&&(teamPlan.i!==possession||teamPlan.until<tick))teamPlan=null;
+  }
+  const pressing=''')
+edit('pitch.js',"return choices.slice(0,C[i].tactic==='pressao'&&possession!==i?2:1).map(z=>z.p.j);",'''if(collective&&possession!==i&&owner&&!kick&&choices.length>1){
+    const mode=C[i].tactic,first=choices[0].p,zone=norm(i,owner.x);
+    // Primary presser approaches ball. A second player screens the nearest outlet.
+    const options=choices.slice(1).filter(z=>z.p.row>1&&z.d<19&&condition(z.p)>48&&dist(z.p,first)>3);
+    const second=options.sort((a,b)=>a.d-b.d||a.p.j-b.p.j)[0];
+    const trigger=mode==='pressao'&&zone>22||mode!=='contra'&&zone>28&&zone<72&&Math.abs(owner.y-32)>13&&choices[0].d<5;
+    if(trigger&&second){collectiveStats.pressPairs++;return [first.j,second.p.j];}
+    return [first.j];
+   }
+   return choices.slice(0,C[i].tactic==='pressao'&&possession!==i?2:1).map(z=>z.p.j);''')
+# Apply assigned runs and defensive recovery before existing receiver/set-piece overrides.
+edit('pitch.js','    const rank=pressing[p.i].indexOf(p.j);','''    if(collective&&!kick){
+     const assignment=teamPlan?.i===p.i&&own?teamPlan.desired.get(p.j):null;
+     if(assignment&&assignment.id===p.id&&owner!==p){
+      const blend=assignment.role==='overlap'?.83:assignment.role==='depth'?.74:.64;
+      x=x*(1-blend)+assignment.x*blend;y=y*(1-blend)+assignment.y*blend;
+     }
+     const combo=activeCombination(p.i);
+     if(combo&&own&&p.j===combo.from&&!combo.returning&&owner!==p){
+      const line=limitOffside(p.i),advance=Math.min(line-.85,combo.x+9);
+      x=norm(p.i,clamp(advance,7,93));y=clamp(combo.y+combo.side*3.5,6,58);
+     }
+     if(!own&&owner){
+      // Keep cover behind the ball and recover centrally on losing possession.
+      const lost=transition.side===owner.i&&transition.until>=tick;
+      if(p.row===1||p.row===2){
+       const cover=bx-(p.row===1?8:3);
+       x=norm(p.i,Math.min(norm(p.i,x),clamp(cover,7,85)));
+       y=clamp(32+(y-32)*(lost?.86:.95),6,58);
+      }
+     }
+    }
+    const rank=pressing[p.i].indexOf(p.j);''')
+edit('pitch.js','     y=ball.y+(rank?(p.ay<ball.y?-3.5:3.5):0);','''     y=ball.y+(rank?(p.ay<ball.y?-3.5:3.5):0);
+     if(collective&&rank===1&&owner&&owner.i!==p.i){
+      const outlets=live(owner.i).filter(q=>q!==owner&&q.row>0&&dist(q,owner)<21)
+       .map(q=>({q,value:dist(q,owner)+dist(q,p)*.45})).sort((a,b)=>a.value-b.value||a.q.j-b.q.j);
+      const outlet=outlets[0]?.q;
+      if(outlet){x=owner.x+(outlet.x-owner.x)*.44;y=owner.y+(outlet.y-owner.y)*.44;}
+      else{x=ball.x-d*3.8;y=clamp(ball.y+(p.ay<ball.y?-4.5:4.5),6,58);}
+     }''')
+# Return-pass scoring, switch of play, and preferred triangle support options.
+edit('pitch.js',"const d=dist(q,p);if(d<(kind==='kickoff'?1.5:5)","const d=dist(q,p);if(d<(kind==='kickoff'?1.5:collective&&!kind?3.4:5)")
+edit('pitch.js','   const tx=clamp(q.x+clamp(q.tx-q.x,-3,3)*.65,5,95);\n   const ty=clamp(q.y+clamp(q.ty-q.y,-3,3)*.55,5,59);','''   const plan=collective&&!kind&&teamPlan?.i===p.i?teamPlan.desired.get(q.j):null;
+   const lead=plan?.role==='depth'||plan?.role==='overlap'?3.8:3;
+   const tx=clamp(q.x+clamp(q.tx-q.x,-lead,lead)*.65,5,95);
+   const ty=clamp(q.y+clamp(q.ty-q.y,-3,3)*.55,5,59);''')
+edit('pitch.js',"   v.value+=(kind==='corner'","""   if(collective&&!kind&&!forced){
+    const combo=activeCombination(p.i),forward=(tx-p.x)*side;
+    if(combo&&!combo.returning&&p.j===combo.to&&q.j===combo.from&&v.d<25&&v.path>2.0&&v.openness>1.8)v.value+=12+Math.max(0,forward)*.35;
+    if(plan&&v.path>2.4&&v.openness>2.0){
+     if(plan.role==='support'||plan.role==='triangle')v.value+=mode==='posse'?4:2;
+     if(plan.role==='depth'||plan.role==='overlap')v.value+=forward>2?(mode==='contra'||mode==='direto'?5:3):0;
+    }
+    // Switch to the opposite flank only when the ball side is crowded.
+    const crowded=opps.filter(o=>Math.abs(o.y-p.y)<12&&Math.abs(o.x-p.x)<16).length;
+    if(crowded>=3&&Math.abs(p.y-32)>9&&(p.y-32)*(ty-32)<0&&v.openness>4&&v.path>2.7)v.value+=4.5;
+   }
+   v.value+=(kind==='corner'""")
+# Plan a one-two only when a normal forward outlet can return it into genuine space.
+edit('pitch.js'," function pass(p,v,kind=''){\n",''' function pass(p,v,kind=''){
+  if(collective&&(!kind||kind==='firstPass')&&p.row>0&&v.q.row>0){
+   const combo=activeCombination(p.i),forward=(v.q.x-p.x)*dir(p.i),distance=dist(p,v.q);
+   if(combo&&!combo.returning&&p.j===combo.to&&v.q.j===combo.from){
+    combo.returning=true;collectiveStats.returnAttempts++;cue('returnPass',p,{span:1.8,aimX:v.tx-p.x,dy:v.ty-p.y});
+   }else{
+    const open=nearest(live(1-p.i),p)[1],line=limitOffside(p.i);
+    if(!combo&&distance>=4&&distance<=19&&v.path>2.2&&forward>-4&&norm(p.i,p.x)<line-5&&open>1.6&&p.vision>=55){
+     const side=v.q.y>p.y?-1:1,depth=Math.min(line-.8,norm(p.i,p.x)+9);
+     const target={x:norm(p.i,depth),y:clamp(p.y+side*3.5,6,58)};
+     if(channelClear(p.i,v.q,target)>2.0)combination={i:p.i,from:p.j,to:v.q.j,fromId:p.id,toId:v.q.id,x:norm(p.i,p.x),y:p.y,side,until:tick+13,returning:false};
+    }
+   }
+   if(Math.abs(p.y-32)>9&&(p.y-32)*(v.ty-32)<0&&Math.abs(v.ty-p.y)>23)collectiveStats.switches++;
+  }
+''')
+# Tactical metadata is additive, available on recorded games for analysis and tests.
+edit('pitch.js','notices,cues,subEvents,step:STEP','notices,cues,subEvents,...(collective?{collectiveStats}:{}),step:STEP')
+# New cues are only animations; no change to simulation clock or speed.
+edit('match-2d.js',"const aliases={powerShot:'shot'","const aliases={returnPass:'pass',oneTwo:'oriented',powerShot:'shot'")
+edit('sw.js','banco-jogo-v51','banco-jogo-v52')
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# Paired deterministic comparisons, multiple tactics, completed combinations, pass speed.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),P=require('./public/pitch.js'),E=require('./public/engine.js'),V=require('./public/match-2d.js');
+const s=E.fresh(312);E.choose(s,'pt1');const f=E.next(s);
+const template=[f.home,f.away].map(id=>{const t=E.team(s,id);const xi=E.lineup(t);return {id,name:t.name,tactic:'equilibrada',xi,bench:t.roster.filter(p=>!xi.some(x=>x.id===p.id)).map(p=>({...p,slot:p.pos}))}});
+const reports={},tot={};const N=20;
+for(const version of [12,13]){
+ let goals=0,shots=0,passes=0,complete=0,offsides=0;
+ for(let seed=1;seed<=N;seed++){
+  const cfg={version,seed:seed*14173,sides:structuredClone(template)};
+  cfg.sides[0].tactic=['equilibrada','posse','direto','pressao','contra'][seed%5];
+  cfg.sides[1].tactic=['equilibrada','contra','pressao','posse','direto'][(seed+2)%5];
+  const a=P.simulate(cfg,true),b=P.simulate(cfg);
+  A.deepEqual(a.score,b.score);A.deepEqual(a.stats,b.stats);A.ok(a.precise.every(Number.isFinite));
+  A.equal(a.stats[0].poss+a.stats[1].poss,100);
+  for(const t of a.stats){A.ok(t.passes>=t.complete);A.ok(t.shots>=t.on);passes+=t.passes;complete+=t.complete;shots+=t.shots;offsides+=t.offsides;}
+  goals+=a.score[0]+a.score[1];
+  if(version===13){A.ok(a.collectiveStats);for(const [k,v] of Object.entries(a.collectiveStats))tot[k]=(tot[k]||0)+v;}
+ }
+ reports[version]={goals:goals/N,shots:shots/N,completion:complete/Math.max(1,passes),offsides:offsides/N};
+}
+for(const k of ['triangles','depthRuns','overlaps','pressPairs','counters','returnAttempts','returnCompleted','switches'])A.ok(tot[k]>0,'missing collective action '+k);
+A.ok(tot.returnCompleted<=tot.returnAttempts);
+A.ok(reports[13].completion>.55,'pass completion regression');
+A.ok(V.motionTrack('returnPass',0).some(x=>Math.abs(x)>.01));
+A.ok(V.motionTrack('oneTwo',0).some(x=>Math.abs(x)>.01));
+const positions=Array.from({length:22},(_,j)=>[j,j===5?25:j===6?50:12+j%11*6,j===5||j===6?32:j<11?7:57]);
+const scenario={owner:5,positions,launch:{x:50,y:32,power:11,height:0,target:6}};
+const run=version=>P.simulate({version,seed:14173,sides:structuredClone(template)},true,scenario);
+const a=run(12),b=run(13);A.equal(a.precise[44],b.precise[44]);A.equal(a.precise[45],b.precise[45]);
+console.log('v5.2 benchmark (20 matches per version)',JSON.stringify(reports),'collective actions',JSON.stringify(tot),'pass launch unchanged');"""],check=True)
