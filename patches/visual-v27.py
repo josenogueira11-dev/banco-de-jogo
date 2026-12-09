@@ -901,3 +901,176 @@ for(let seed=1;seed<=20;seed++){
  goals+=a.score[0]+a.score[1];
 }
 console.log('v4.3 20 deterministic games: goals/match',goals/20,'shots/match',shots/20,'pass completion',complete/Math.max(1,passes));"""],check=True)
+
+
+# v4.4: action-driven animation, controlled keeper excursions and continuous motion
+edit('engine.js','const cfg={version:8','const cfg={version:9')
+edit('pitch.js','const improved=cfg.version>=8,','const motion=cfg.version>=9,improved=cfg.version>=8,')
+# Keepers occupy the angle, advance when appropriate, and commit only if first to the ball.
+edit('pitch.js','   if(p.row===0){\n    const toward=', '''   if(p.row===0&&motion){
+    const threat=owner&&owner.i!==p.i;
+    const goalDist=bx-4, lateral=Math.abs(ball.y-32);
+    const depth=own?clamp(7.5+goalDist*.035,7.5,10.5):clamp(5.5+goalDist*.10,5.8,9.3);
+    x=norm(p.i,depth);
+    y=clamp(32+(ball.y-32)*clamp((depth-4)/Math.max(3,goalDist),.12,.52),27.3,36.7);
+    const shot=flight?.shot&&flight.from.i!==p.i;
+    const [closestOpponent,oppDist]=nearest(live(1-p.i),ball);
+    const [mate,mateDist]=nearest(live(p.i).filter(q=>q.row>0),ball);
+    const reach=dist(p,ball);
+    if(shot){
+     const dt=(x-ball.x)/(ball.vx||.001);
+     if(dt>=0&&dt<3.2&&tick-flight.started>= (p.reflex>=78?0:1)){
+      y=clamp(ball.y+ball.vy*dt,27.5,36.5);
+     }
+    }else if(!kick&&!owner&&inside(p.i,ball.x,ball.y)&&!flight?.shot){
+     // Compare predicted intercept times, not random pursuit of the ball.
+     const look=clamp(reach/Math.max(2,D(ball.vx,ball.vy)+1.4),.15,1.15);
+     const tx=clamp(ball.x+ball.vx*look,4.7,95.3),ty=clamp(ball.y+ball.vy*look,5,59);
+     const destination=norm(p.i,tx),gDist=D(tx-p.x,ty-p.y);
+     const rival=nearest(live(1-p.i),{x:tx,y:ty})[1],cover=nearest(live(p.i).filter(q=>q.row>0),{x:tx,y:ty})[1];
+     const claim=destination<17&&Math.abs(ty-32)<12&&inside(p.i,tx,ty)&&ball.z<2.8&&gDist<8.5&&gDist+1.6<rival&&gDist+.7<cover;
+     if(claim){x=tx;y=ty;}
+    }else if(threat&&goalDist<11&&lateral<9){
+     // One-on-one: close the angle, but do not sprint past the attacker.
+     const defender=nearest(live(p.i).filter(q=>q.row>0),owner)[1];
+     const approach=clamp(bx-1.6,5.5,13.2);
+     if(defender>2.7&&reach<6.8&&lateral<7.5&&bx>7){
+      x=norm(p.i,approach);y=clamp(ball.y,25,39);
+     }else{
+      x=norm(p.i,clamp(Math.min(depth+1.2,bx-1.9),5.2,10.2));
+     }
+    }
+   }else if(p.row===0){
+    const toward=''')
+edit('pitch.js','  const reach=2.05+((ratings?g.reflex:g.defend)-63)*(ratings?.017:.011);','  const reach=motion?clamp(1.05+(g.reflex-60)*.012,.85,1.48):2.05+((ratings?g.reflex:g.defend)-63)*(ratings?.017:.011);')
+edit('pitch.js','  if(k>reach||dist(g,p)>reach+.67)return false;','  if(k>reach||dist(g,p)>reach+(motion?.34:.67))return false;\n  if(motion&&held<2&&k>.8)return false;')
+edit('pitch.js','    if(laws&&handling?.p===p){x=norm(p.i,clamp(norm(p.i,p.x)+2,6,15));y=clamp(p.y,18,46)}','    if(laws&&handling?.p===p){x=norm(p.i,clamp(norm(p.i,p.x)+(motion?.65:2),6,motion?11.8:15));y=clamp(p.y,motion?24:18,motion?40:46)}')
+# Make acceleration, turning and braking observable, without changing replay semantics for prior games.
+edit('pitch.js','   const mv=Math.min(speed,targetDist);','''   if(motion&&p.row===0)speed*=owner===p?.65:flight?.shot&&flight.from.i!==p.i?.90:.72;
+   const mv=Math.min(speed,motion?targetDist*.78:targetDist);''')
+edit('pitch.js','    p.vx+=(goalVx-p.vx)*alpha;p.vy+=(goalVy-p.vy)*alpha;','''    if(motion){
+     const changeX=goalVx-p.vx,changeY=goalVy-p.vy;
+     const braking=p.vx*goalVx+p.vy*goalVy<.15||targetDist<1.6;
+     const limit=clamp(.32+(p.accel-50)*.009,.24,.78)*(braking?1.38:1);
+     const delta=D(changeX,changeY)||1,k=Math.min(1,limit/delta);
+     p.vx+=changeX*k;p.vy+=changeY*k;
+     if(targetDist<.22){p.vx*=.20;p.vy*=.20;}
+     const max=mv+.12,actual=D(p.vx,p.vy);
+     if(actual>max&&targetDist<1.8){p.vx*=max/actual;p.vy*=max/actual;}
+    }else{p.vx+=(goalVx-p.vx)*alpha;p.vy+=(goalVy-p.vy)*alpha;}''')
+edit('pitch.js','    const rush=p.row===0&&owner&&owner.i!==p.i&&bx<15&&Math.abs(ball.y-32)<13;','    const rush=p.row===0&&owner&&owner.i!==p.i&&bx<15&&Math.abs(ball.y-32)<13&&(!motion||norm(p.i,p.tx)>norm(p.i,p.x)+.8);')
+# All passes, not only special passes, produce a timed kick animation. The new cue is not a new match notice.
+edit('pitch.js','  if(show)cue(show,p,{dx:Math.sign(v.tx-p.x)||dir(p.i),span:Math.round(clamp(v.d/9+1.6,3,7))});','''  if(show||motion)cue(show||(kind==='keeperKick'?'keeperKick':'pass'),p,{dx:Math.sign(v.tx-p.x)||dir(p.i),dy:v.ty-p.y,aimX:v.tx-p.x,span:show?Math.round(clamp(v.d/9+1.6,3,7)):1.8});''')
+edit('pitch.js',"cue(pen?'penalty':header?'header':'shot',p,{dx:dir(p.i),span:4});","cue(pen?'penalty':header?'header':'shot',p,{dx:dir(p.i),dy:y-ball.y,aimX:gx(p.i)-ball.x,span:4});")
+# Preserve contact coordinate for controlled receptions, except initial placement and restart.
+edit('pitch.js',' function acquire(p){',' function acquire(p){\n  const received=motion&&!owner&&!kick&&!!flight,contactX=ball.x,contactY=ball.y;')
+edit('pitch.js','ball.x=p.x;ball.y=p.y;\n }\n function controlHands','ball.x=received?contactX:p.x;ball.y=received?contactY:p.y;\n }\n function controlHands')
+# The ball is pushed ahead of the feet, alternating contacts, not glued to the centre of the model.
+edit('pitch.js','    const speed=D(p.vx,p.vy),carrying=p.row===0?.37:.43+speed*.13;','''    const speed=D(p.vx,p.vy),carrying=p.row===0?.37:motion?.48+speed*.24+.13*Math.sin((tick+p.j)*2.1):.43+speed*.13;''')
+edit('pitch.js','    const blend=D(ball.x-bx,ball.y-by)>1.65?1:.87;','    const blend=motion?clamp(.50+D(ball.x-bx,ball.y-by)*.19,.55,.95):D(ball.x-bx,ball.y-by)>1.65?1:.87;')
+# Bounce at the actual impact time within the tick, then integrate the remaining time.
+edit('pitch.js','  const zAt=k=>physical?(airborne?Math.max(0,ball.z+ball.vz*k-G*k*k*.5):0):flight?Math.sin(Math.PI*clamp((flight.moved+k*step)/Math.max(1,flight.length),0,1))*flight.height:0;', '''  const startVz=ball.vz,startZ=ball.z;
+  const impactTime=airborne?(startVz+Math.sqrt(Math.max(0,startVz*startVz+2*G*startZ)))/G:Infinity;
+  const rebound=Math.max(0,(G*impactTime-startVz)*.37);
+  const bouncedVz=rebound>.52?rebound:0;
+  const zAt=k=>physical?(airborne?(motion&&k>impactTime?Math.max(0,bouncedVz*(k-impactTime)-G*(k-impactTime)**2*.5):Math.max(0,startZ+startVz*k-G*k*k*.5)):0):flight?Math.sin(Math.PI*clamp((flight.moved+k*step)/Math.max(1,flight.length),0,1))*flight.height:0;''')
+edit('pitch.js','   if(airborne){\n    const hit=ball.z<=0&&ball.vz-G<0;','''   if(airborne&&motion){
+    if(impactTime<=1){
+     const rem=1-impactTime;
+     ball.vz=ball.z>0?bouncedVz-G*rem:0;
+     ball.vx*=.80;ball.vy*=.80;
+    }else{ball.vz=startVz-G;ball.vx*=.985;ball.vy*=.985;}
+   }else if(airborne){
+    const hit=ball.z<=0&&ball.vz-G<0;''')
+edit('pitch.js','const factor=improved?(step<.13?0:flight?.pass&&flight.moved<flight.length+1?.94:.89):','const factor=motion?(step<.10?0:Math.max(0,1-(.10+.035/Math.max(.15,step)))):improved?(step<.13?0:flight?.pass&&flight.moved<flight.length+1?.94:.89):')
+# Give parries/blocks a plausible outgoing direction and residual height; retain existing probability branches.
+edit('pitch.js','if(r()<.21*parry){touchBy=p;flight=null;skipTouchUntil=tick+3;mustTouch=null;ball.vx=-dir(from.i)*(1.2+r()*2.2);ball.vy=roll(8);return}', '''if(r()<.21*parry){touchBy=p;flight=null;skipTouchUntil=tick+(motion?1:3);mustTouch=null;ball.vx=-dir(from.i)*(1.2+r()*2.2);ball.vy=roll(motion?3.5:8);if(motion){ball.z=Math.max(.12,receiveHeight*.68);ball.vz=.40+r()*.45;}return}''')
+edit('pitch.js','if(r()<.68){touchBy=p;flight=null;skipTouchUntil=tick+3;mustTouch=null;ball.vx=dir(from.i)*(2+r()*6);ball.vy=roll(14);return}', '''if(r()<.68){touchBy=p;flight=null;skipTouchUntil=tick+(motion?1:3);mustTouch=null;
+      if(motion){
+       const nx=ball.x-p.x,ny=ball.y-p.y,n=D(nx,ny)||1,ux=nx/n,uy=ny/n,dot=ball.vx*ux+ball.vy*uy;
+       ball.vx=(ball.vx-2*Math.min(0,dot)*ux)*.36;ball.vy=(ball.vy-2*Math.min(0,dot)*uy)*.36+roll(.65);ball.z=Math.max(.08,receiveHeight*.7);ball.vz=.3;
+      }else{ball.vx=dir(from.i)*(2+r()*6);ball.vy=roll(14);}return}''')
+# Floating-point samples for the visual layer retain accuracy without changing the existing packed data format.
+edit('pitch.js',' const data=record?new Uint8Array(STRIDE*(cap+1)):null;',' const data=record?new Uint8Array(STRIDE*(cap+1)):null;\n const precise=record&&motion?new Float32Array(48*(cap+1)):null;let middleZ=-1;')
+edit('pitch.js','  ball.x=ax+ball.vx*edge.k;ball.y=ay+ball.vy*edge.k;ball.z=zAt(edge.k);','  if(precise&&!edge.axis)middleZ=zAt(.5);\n  ball.x=ax+ball.vx*edge.k;ball.y=ay+ball.vy*edge.k;ball.z=zAt(edge.k);')
+edit('pitch.js','  let n=tick*STRIDE;','''  if(precise){let k=tick*48;for(const p of ps){precise[k++]=p.x;precise[k++]=p.y;}precise[k++]=ball.x;precise[k++]=ball.y;precise[k++]=ball.z;precise[k]=middleZ;middleZ=-1;}
+  let n=tick*STRIDE;''')
+edit('pitch.js','data:data.subarray(0,(ending+1)*STRIDE),stride:STRIDE','data:data.subarray(0,(ending+1)*STRIDE),...(precise?{precise:precise.subarray(0,(ending+1)*48)}:{}),stride:STRIDE')
+edit('match.js','   const pos=[value(k)/2.5,value(k+1)/4];','   const pos=live.precise?[lerp(live.precise[tick*48+j*2],live.precise[next*48+j*2],t),lerp(live.precise[tick*48+j*2+1],live.precise[next*48+j*2+1],t)]:[value(k)/2.5,value(k+1)/4];')
+edit('match.js','  const point=inHands?pts[ownerId]:[ballValue(66)/2.5,ballValue(67)/4],height=ballValue(68)/20;','''  const sample=k=>live.precise?lerp(live.precise[tick*48+k],live.precise[(inHands!==nextHands?tick:next)*48+k],t):null;
+  const point=inHands?pts[ownerId]:live.precise?[sample(44),sample(45)]:[ballValue(66)/2.5,ballValue(67)/4];
+  let height=live.precise?sample(46):ballValue(68)/20;
+  if(live.precise&&!inHands&&!nextHands&&next!==tick){
+   const mid=live.precise[next*48+47],a=live.precise[tick*48+46],b=live.precise[next*48+46];
+   if(mid>=0)height=t<.5?lerp(a,mid,t*2):lerp(mid,b,t*2-1);
+  }''')
+edit('match.js',"  if((mode==='pixel'||mode==='pixelWide')&&!reduced&&globalThis.ReferencePlayers?.available()){",'  if(!reduced){')
+edit('match.js','    const early=globalThis.ReferencePlayers.upcoming(q.kind),age=frameTime-q.tick;',"    const early=['pass','shot','penalty','cross','loft','corner','freeKick','cutback','clear','keeperKick','keeperThrow','header'].includes(q.kind)?.48:0,age=frameTime-q.tick;")
+edit('match.js','  effects.velocity=players.map((_,j)=>{','  effects.attackDir=players.map(p=>(p.side===+(tick>=live.half)?1:-1));\n  effects.ballHeight=height;\n  effects.velocity=players.map((_,j)=>{')
+edit('match.js','const k=j*3;return [(data[following+k]-data[prior+k])/(2.5*len),(data[following+k+1]-data[prior+k+1])/(4*len)];','const k=j*3;return live.precise?[(live.precise[next*48+j*2]-live.precise[prev*48+j*2])/len,(live.precise[next*48+j*2+1]-live.precise[prev*48+j*2+1])/len]:[(data[following+k]-data[prior+k])/(2.5*len),(data[following+k+1]-data[prior+k+1])/(4*len)];')
+# More animation states, proper foot/arm articulation and ball rotation, all inside the existing voxel style.
+edit('match-voxel.js','let yaw=was?.yaw??(p.side?Math.PI/2:-Math.PI/2);','let yaw=was?.yaw??((eff?.attackDir?.[j]??(p.side?-1:1))>0?-Math.PI/2:Math.PI/2);')
+edit('match-voxel.js','if(pose?.dx)yaw=pose.dx>0?-Math.PI/2:Math.PI/2;','if(pose?.aimX!==undefined||pose?.dy!==undefined){yaw=Math.atan2(-(pose.aimX??pose.dx??1),pose.dy??0);}else if(pose?.dx)yaw=pose.dx>0?-Math.PI/2:Math.PI/2;')
+edit('match-voxel.js','let gait=was?.gait??(j*.9);if(dt>0)gait+=Math.min(.9,move*dt*2.8);','let gait=was?.gait??(j*.9);if(dt>0)gait+=Math.min(1.4,move*dt*12.5);')
+p=root/'match-voxel.js';s=p.read_text()
+a=s.index('  const action=!eff?.reduced');b=s.index('  const selected=Number',a)
+s=s[:a]+"""  const action=!eff?.reduced&&age>=-.48&&age<2.3;
+  const shoot=action&&['pass','shot','penalty','cross','corner','freeKick','loft','clear','cutback','indirect','keeperKick'].includes(kind);
+  const throwing=action&&['throw','throwReady','keeperThrow'].includes(kind),fall=action&&['slide','fall','save','claim'].includes(kind)&&eff?.hands!==j;
+  const jump=action&&kind==='header',goal=action&&kind==='goal',block=action&&['tackle','block','intercept','contact'].includes(kind),holding=eff?.hands===j;
+  const motion=eff?.reduced?0:clamp(move*1.1,0,1),stride=Math.sin(gait)*.37*motion;
+  const swing=shoot?(age<0?-.44*Math.sin(Math.PI*(age+.48)/.96):.78*Math.max(0,1-age/1.1)):0;
+  const rise=jump?Math.max(0,Math.sin(Math.PI*(age+.48)/2.3))*.75:goal?Math.abs(Math.sin(age*3.1))*.26:Math.abs(Math.sin(gait))*.08*motion;
+  const tilt=fall?Math.sin(Math.PI*clamp(age/2.3,0,1))*1.40:shoot?-.13:motion*.11;
+  const z=rise+(fall?.18:0),scale=.93+((h>>>12)%5)*.035;
+  const box=(a,b,zz,w,d,hh,col)=>actorBox(c,x,y,yaw,tilt,a*scale,b*scale,(zz+z)*scale,w*scale,d*scale,hh*scale,col);
+"""+s[b:]
+a=s.index('  for(const side of [-1,1]){\n   const b=side*stride');b=s.index('  box(0,0,1.70',a)
+s=s[:a]+"""  for(const side of [-1,1]){
+   const b=side*stride+(side===1?swing:0)+(fall&&kind==='slide'?side*.22:0);
+   const lift=Math.max(0,side*Math.sin(gait))*.18*motion+(side===1&&shoot?Math.abs(swing)*.24:0);
+   box(side*.23,b,.05+lift,.31,.52,.16,'#282c30');
+   box(side*.23,b*.86,.21+lift,.28,.31,.28,kit[3]);
+   box(side*.23,b*.48,.49+lift*.5,.30,.34,.25,skin);
+   box(side*.23,b*.22,.70,.34,.39,.29,kit[2]);
+  }
+  box(0,0,.96,.80,.52,.74,kit[0]);
+  box(0,.27,1.40,.53,.035,.16,kit[1]);
+  for(const side of [-1,1]){
+   const arm=-side*stride*.95,gloves=p.slot==='GR';
+   const raised=goal||throwing||jump;
+   const reach=fall||block?.34:holding?.37:raised?.15:arm;
+   box(side*(raised?.54:.49),reach,raised?1.42:.99,.22,.30,raised?.62:.56,kit[0]);
+   box(side*(raised?.60:holding?.27:.50),raised?.15:reach,raised?2.02:holding?1.25:fall?1.22:.82,.22,.25,.23,gloves?'#eeeeeb':skin);
+  }
+"""+s[b:];p.write_text(s)
+edit('match-voxel.js','z=held?1.35:.11+Math.max(0,ballZ-2)*.25;','z=held?1.35:.11+(eff?.ballHeight??Math.max(0,ballZ-2)*.25);')
+edit('match-voxel.js',' const bx=point[0],by=point[1];',' const aim=held?old[hands]?.yaw??0:0;\n  const bx=point[0]-(held?Math.sin(aim)*.46:0),by=point[1]+(held?Math.cos(aim)*.46:0);')
+edit('match-voxel.js',"c.fillStyle='#3c4038';c.fillRect(p[0]-r*.45,p[1]-r*.25,r*.65,r*.65);","c.fillStyle='#3c4038';const phase=t*12;for(let i=0;i<3;i++){const a=phase+i*Math.PI*2/3;c.beginPath();c.arc(p[0]+Math.cos(a)*r*.52,p[1]+Math.sin(a)*r*.52,r*.28,0,Math.PI*2);c.fill();}")
+edit('sw.js','banco-jogo-v43','banco-jogo-v44')
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# Test new-engine recording, keeper excursion bounds and pass cues, with a reproducible 16-match sample.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),P=require('./public/pitch.js'),E=require('./public/engine.js');
+const s=E.fresh(312);E.choose(s,'pt1');const f=E.next(s);
+const template=[f.home,f.away].map(id=>{const t=E.team(s,id);const xi=E.lineup(t);return {id,name:t.name,tactic:'equilibrada',xi,bench:t.roster.filter(p=>!xi.some(x=>x.id===p.id)).map(p=>({...p,slot:p.pos}))}});
+let samples=0,far=0,passes=0,goals=0,shots=0,ordinary=0,peak=0;
+for(let seed=1;seed<=16;seed++){
+ const cfg={version:9,seed:seed*14173,sides:structuredClone(template)};
+ if(seed%4===0)cfg.sides[0].tactic='posse';if(seed%4===1)cfg.sides[0].tactic='direto';
+ const a=P.simulate(cfg,true),b=P.simulate(cfg);
+ A.deepEqual(a.score,b.score);A.deepEqual(a.stats,b.stats);A.equal(a.precise.length,(a.end+1)*48);
+ A.equal(a.stats[0].poss+a.stats[1].poss,100);
+ for(let i=0;i<=a.end;i++){const k=i*48,phase=a.data[i*a.stride+70]&3;
+  for(let j=0;j<47;j++)A.ok(Number.isFinite(a.precise[k+j]));
+  A.ok(a.precise[k+46]>=0&&a.precise[k+46]<=12);
+  if(phase===1)continue;
+  for(let side=0;side<2;side++){const j=side*11+cfg.sides[side].xi.findIndex(p=>p.slot==='GR'),x=a.precise[k+j*2],d=side===+(i>=a.half)?x:100-x;
+   samples++;if(d>19)far++;peak=Math.max(peak,d);
+  }
+ }
+ for(const t of a.stats){A.ok(t.passes>=t.complete);A.ok(t.shots>=t.on);passes+=t.passes;shots+=t.shots;}
+ ordinary+=a.cues.filter(q=>q.kind==='pass').length;goals+=a.score[0]+a.score[1];
+}
+A.ok(ordinary>0);A.ok(far/samples<.025,'keepers out of area too often: '+far/samples);
+console.log('v4.4: 16 matches; keeper excursions %',100*far/samples,'maximum depth',peak,'goals/match',goals/16,'shots/match',shots/16,'ordinary pass animations',ordinary,'passes',passes);"""],check=True)
