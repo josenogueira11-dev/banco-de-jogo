@@ -361,3 +361,97 @@ edit('sw.js','banco-jogo-v38','banco-jogo-v39')
 edit('match.js','const W=320,H=180,S=3','const W=320,H=180,S=4')
 edit('match.js','fit*1.56','fit*2.08')
 edit('sw.js','banco-jogo-v39','banco-jogo-v40')
+
+
+# v4.1: broadcast presentation, frame-rate-independent camera, wider pixel view
+edit('match.js','let cx,cy,before,lookX=0,lastSegment=-1;', 'let cx,cy,before,lookX=0,lastSegment=-1,zoom=1,lastRender=0;')
+edit('match.js','(x-cx)*(5.25+clamp(dy,-34,34)*.026),100+dy*3.55-z','(x-cx)*(5.25+clamp(dy,-34,34)*.026)*zoom,100+(dy*3.55-z)*zoom')
+edit('match.js','const fit=clamp(.97+(pt[1]-cy)*.0042,.87,1.11);','const fit=clamp(.97+(pt[1]-cy)*.0042,.87,1.11)*zoom;')
+edit('match.js','Math.abs(x-cx)>33','Math.abs(x-cx)>33/zoom')
+edit('match.js','Math.abs(x-cx)>33','Math.abs(x-cx)>33/zoom')
+# Avoid matching the already modified first occurrence.
+p=root/'match.js'
+s=p.read_text().replace('33/zoom/zoom','33/zoom').replace('Math.abs(x-cx)>33)continue','Math.abs(x-cx)>33/zoom)continue')
+s=s.replace('Math.abs(x+5-cx)>41','Math.abs(x+5-cx)>41/zoom').replace('Math.abs(x-cx)>29||Math.abs(y-cy)>26','Math.abs(x-cx)>29/zoom||Math.abs(y-cy)>30/zoom').replace('Math.abs(xg-cx)>36','Math.abs(xg-cx)>36/zoom').replace('Math.abs(xg-cx)>37','Math.abs(xg-cx)>37/zoom')
+s=s.replace('160/5.25','160/(5.25*zoom)').replace('cy-28','cy-28/zoom').replace('cy+23','cy+23/zoom')
+p.write_text(s)
+edit('match.js','  if(before&&Math.abs(ball[0]-before[0])<27)lookX=lookX*.9+clamp((ball[0]-before[0])*5,-8,8)*.10;', '''  const now=performance.now(),dt=lastRender?clamp((now-lastRender)/1000,0,.10):1/60;
+  lastRender=now;
+  const reducedMotion=!!effects?.reduced,follow=canvas.dataset.zoom!=='wide',wanted=follow?1:.78;
+  const alpha=reducedMotion?1:1-Math.exp(-dt*8.5);
+  zoom=lerp(zoom,wanted,reducedMotion?1:Math.max(alpha,.12));
+  if(before&&Math.abs(ball[0]-before[0])<27)lookX=lerp(lookX,clamp((ball[0]-before[0])*5,-8,8),alpha*.65);''')
+edit('match.js','  const targetX=clamp(ball[0]*.78+lead[0]*.22+lookX,29,71);','''  const boundX=Math.min(48,29/zoom);
+  const targetX=clamp(ball[0]*.78+lead[0]*.22+lookX,boundX,100-boundX);''')
+edit('match.js','  const targetY=clamp(ball[1]*.83+lead[1]*.17,23,41);','''  const boundY=Math.min(31,23/zoom);
+  const targetY=clamp(ball[1]*.83+lead[1]*.17,boundY,64-boundY);''')
+edit('match.js','cx=lerp(cx,targetX,.15);cy=lerp(cy,targetY,.15);','cx=lerp(cx,targetX,alpha);cy=lerp(cy,targetY,alpha);')
+# Camera selector; preserve existing modes and use same pixel renderer for both zooms.
+edit('match.js',"const available=[...(drawPixel?[['pixel','Pixel','Câmara pixel']]:[])", "const available=[...(drawPixel?[['pixel','Próxima','Câmara pixel'],['pixelWide','Ampla','Câmara pixel ampla']]:[])")
+p=root/'match.js';s=p.read_text()
+s=s.replace("mode==='pixel'","(mode==='pixel'||mode==='pixelWide')").replace("mode!=='pixel'","(mode!=='pixel'&&mode!=='pixelWide')")
+s=s.replace("pixels.hidden=(mode!=='pixel'&&mode!=='pixelWide');","pixels.hidden=(mode!=='pixel'&&mode!=='pixelWide');pixels.dataset.zoom=mode==='pixelWide'?'wide':'near';")
+s=s.replace("{pixel:' · PIXEL',wide:","{pixel:' · PIXEL',pixelWide:' · PIXEL AMPLA',wide:")
+p.write_text(s)
+# Live statistics: only information from elapsed simulation ticks, excluding dead-ball restarts.
+edit('match.js'," const callout=element('div','tv-call',frame);",''' const stats=live?element('section','tv-live-stats',frame):null;
+ let statHome,statAway,statBar,shotHome,shotAway;
+ if(stats){
+  stats.setAttribute('aria-label','Estatísticas da partida');
+  const possession=element('div','tv-stat-row',stats);
+  statHome=element('strong','',possession,'—');element('span','',possession,'POSSE CONTROLADA');statAway=element('strong','',possession,'—');
+  const meter=element('div','tv-possession-meter',stats);meter.style.setProperty('--away',kits[1].field.color);
+  statBar=element('i','',meter);statBar.style.background=kits[0].field.color;statBar.style.width='50%';
+  const shots=element('div','tv-stat-row',stats);
+  shotHome=element('strong','',shots,'0');element('span','',shots,'REMATES');shotAway=element('strong','',shots,'0');
+ }
+ const controlTicks=[0,0],shotsTaken=[0,0];
+ let countedTick=-1,lastStats=-1,shotIndex=0;
+ const shotCues=live?(live.cues||[]).filter(q=>['shot','penalty','header'].includes(q.kind)&&Number.isInteger(q.j)&&q.j>=0&&q.j<players.length).sort((a,b)=>a.tick-b.tick):[];
+ function updateStats(tick){
+  if(!stats)return;
+  for(let n=countedTick+1;n<=tick;n++){
+   const k=n*live.stride,j=live.data[k+69]-1;
+   if((live.data[k+70]&3)!==1&&j>=0&&j<players.length)controlTicks[players[j].side]++;
+  }
+  countedTick=Math.max(countedTick,tick);
+  while(shotIndex<shotCues.length&&shotCues[shotIndex].tick<=tick){shotsTaken[players[shotCues[shotIndex++].j].side]++;}
+  if(lastStats>=0&&tick-lastStats<5&&tick!==live.end)return;
+  lastStats=tick;const total=controlTicks[0]+controlTicks[1],home=total?Math.round(controlTicks[0]*100/total):null;
+  statHome.textContent=home===null?'—':home+'%';statAway.textContent=home===null?'—':(100-home)+'%';
+  statBar.style.width=(home??50)+'%';shotHome.textContent=shotsTaken[0];shotAway.textContent=shotsTaken[1];
+ }
+ const callout=element('div','tv-call',frame);''')
+edit('match.js','  progress.value=tick;','  progress.value=tick;updateStats(tick);')
+# Remove the referee countdown ribbon, preserving actual simulation and match notices.
+edit('match.js',"const best=active.find(q=>tag[q.kind]),poses=new Map();","const best=active.find(q=>tag[q.kind]&&q.kind!=='keeperCount'),poses=new Map();")
+# Cleaner broadcast-style UI, responsive to phone and desktop.
+p=root/'style.css'
+p.write_text(p.read_text()+'''
+/* v4.1 — matchday broadcast */
+#match-dialog{width:min(1120px,calc(100% - 24px));background:#101d20;border-color:#344b4c}
+.tv{max-width:1080px;padding:clamp(10px,2vw,20px)}
+.tv-top{border:0;padding:2px 0 9px}
+.tv-board{align-items:center;gap:12px;padding:10px 14px;margin-bottom:10px;border:1px solid #374d4d;border-radius:12px;background:linear-gradient(120deg,#1c3031,#152527)}
+.tv-side{font-size:clamp(.76rem,1.6vw,1.05rem)}
+.tv-badge{background:var(--club);color:#14201f;border:1px solid #fff4;text-shadow:0 0 2px #fff8}
+.tv-core{min-width:80px}.tv-score{font-size:clamp(1.7rem,5vw,2.7rem)}
+.tv-clock{background:#203d36;padding:3px 8px;border-radius:5px}
+.tv-view{max-height:62vh;border-radius:9px}
+.tv-pitch{max-height:62vh}
+.tv-live-stats{display:grid;gap:4px;padding:8px 12px;margin:8px 0 0;background:#192a2c;border:1px solid #33494a;border-radius:9px}
+.tv-stat-row{display:grid;grid-template-columns:1fr 2fr 1fr;align-items:center;text-align:center;gap:5px;font-variant-numeric:tabular-nums}
+.tv-stat-row strong:first-child{text-align:left}.tv-stat-row strong:last-child{text-align:right}
+.tv-stat-row strong{font-size:.92rem}.tv-stat-row span{font-size:.64rem;letter-spacing:.07em;color:#bed0ca;font-weight:720}
+.tv-possession-meter{height:5px;background:var(--away);overflow:hidden;border-radius:4px}
+.tv-possession-meter i{display:block;height:100%;border-right:2px solid #192a2c}
+.tv-call{min-height:48px;margin-top:8px;background:#1a2c2d;border-color:#33494a}
+.tv-controls .btn{min-height:42px}
+@media(max-width:480px){#match-dialog{width:calc(100% - 10px);max-height:calc(100% - 12px)}.tv{padding:9px}.tv-board{padding:8px}.tv-viewbar{gap:4px}.tv-cameras{margin-left:0;max-width:100%}.tv-choice{padding:4px 6px;font-size:.73rem}.tv-viewbar .tv-legend{font-size:.69rem}.tv-detail{font-size:.85rem}.tv-view{max-height:54vh}.tv-controls .btn{font-size:.8rem}}
+''')
+edit('sw.js','banco-jogo-v40','banco-jogo-v41')
+# Validate all generated JavaScript modules, not just the renderer.
+import subprocess
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+print('v4.1: broadcast UI, live stats, wide pixel camera; JS syntax OK')
