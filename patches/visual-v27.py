@@ -1330,3 +1330,105 @@ for(const [w,h] of [[1120,760],[720,900]])for(const x of [4,50,96]){
  const cam=V.cameraConfig(w,h,x),q=cam.project(x,32);A.ok(q[0]>0&&q[0]<w&&q[1]>=0&&q[1]<=h);
 }
 console.log('v4.6: 2D renderer actual v9 match, 8 action poses, mobile viewport and camera bounds: OK',count);"""],check=True)
+
+
+# v4.7: measured ball travel tuning and 18 original 2D hairstyles.
+# Version-gate physics so old recorded matches still reproduce their original results.
+edit('engine.js','const cfg={version:9','const cfg={version:10')
+edit('pitch.js','G=2.15,radius=.18','G=cfg.version>=10?1.48:2.15,radius=.18')
+edit('pitch.js','power=clamp(reach/(time*.94),4.8,19.5);','power=clamp(reach/(time*.94),cfg.version>=10?3.98:4.8,cfg.version>=10?16.18:19.5);')
+edit('pitch.js','  ball.vx=(toX-ball.x)*power/reach;','''  if(cfg.version>=10&&!(physical&&height>.5&&!shot&&target))power*=shot?.86:.83;
+  ball.vx=(toX-ball.x)*power/reach;''')
+# Lower ground resistance in proportion to the reduced initial velocity, retaining passing range.
+edit('pitch.js','const factor=motion?(step<.10?0:Math.max(0,1-(.10+.035/Math.max(.15,step)))):','const factor=motion?(step<.10?0:Math.max(0,1-(cfg.version>=10?.083+.024/Math.max(.15,step):.10+.035/Math.max(.15,step)))):')
+# Preserve the law-defined ball radius for collisions and goal decisions.
+edit('match-2d.js','const r=clamp(cam.k*.205,2.1,4.1),ballY','const r=clamp(cam.k*.25625,2.625,5.125),ballY')
+edit('match-2d.js','const style=(q>>>16)%10;','const style=(q>>>16)%18;')
+# Separate the new hairstyles from the generic hair cap: their silhouettes really differ.
+edit('match-2d.js','  if(style!==1){\n   c.beginPath();c.moveTo(hx-9,hy-2);','  if(style!==1&&style<10){\n   c.beginPath();c.moveTo(hx-9,hy-2);')
+edit('match-2d.js','  if(!back){\n   const face=hx+fx*2;', '''  // Eight additional silhouettes: low fade, crew cut, side part, quiff,
+  // tight curls, dreadlocks, man bun and shoulder-length waves.
+  if(style>=10){
+   const edge=shade(hair,.66),light=shade(hair,1.30);
+   function shape(points,col=hair){polygon(c,points.map(([a,b])=>[hx+a,hy+b]),col,edge,.75);}
+   function cap(top=-14,bottom=-7){
+    c.beginPath();c.moveTo(hx-8,hy+bottom);c.quadraticCurveTo(hx-10,hy+top,hx,hy+top);
+    c.quadraticCurveTo(hx+10,hy+top,hx+8,hy+bottom);c.quadraticCurveTo(hx,hy+bottom-2,hx-8,hy+bottom);
+    c.fillStyle=hair;c.fill();c.strokeStyle=edge;c.lineWidth=.85;c.stroke();
+   }
+   if(style===10){
+    // Fade: narrow crown, visible shaved sides.
+    cap(-14,-9);
+    for(const side of [-1,1]){line(c,[hx+side*7,hy-8],[hx+side*8,hy-5],shade(skin,.77),2.1);}
+   }else if(style===11){
+    // Crew cut.
+    shape([[-8,-7],[-8,-12],[-5,-15],[5,-15],[8,-12],[8,-7],[4,-9],[-4,-9]]);
+    line(c,[hx-5,hy-13],[hx+4,hy-13],light,.9);
+   }else if(style===12){
+    // Side part: directional hair sweep.
+    shape([[-9,-5],[-10,-10],[-5,-15],[3,-17],[9,-12],[8,-5],[4,-9],[-2,-10],[-6,-7]]);
+    line(c,[hx-3,hy-14],[hx+5,hy-11],light,1.15);
+   }else if(style===13){
+    // Quiff.
+    shape([[-8,-6],[-9,-12],[-5,-17],[-1,-19],[7,-16],[10,-12],[7,-9],[2,-11],[-3,-10]]);
+    line(c,[hx-4,hy-15],[hx+4,hy-15],light,1);
+   }else if(style===14){
+    // Short, tight curls, multiple small tufts rather than an afro cap.
+    for(let i=0;i<9;i++){const a=i*Math.PI/8;ellipse(c,hx+Math.cos(a)*7.5,hy-8-Math.sin(a)*5.5,2.4,2.5,hair,edge,.6);}
+    cap(-13,-8);
+   }else if(style===15){
+    // Dreadlocks: individual hanging strands and highlights.
+    cap(-15,-8);
+    for(let i=0;i<5;i++){const a=-7+i*3.5,end=back?5:1+Math.abs(i-2)*1.5;
+     limb(c,[hx+a,hy-11],[hx+a+fx*1.6,hy+end],hair,2.6);
+     line(c,[hx+a-.4,hy-8],[hx+a+fx*1.6-.4,hy+end-1],light,.65);
+    }
+   }else if(style===16){
+    // Man bun on the rear crown.
+    cap(-14,-7);ellipse(c,hx-fx*5,hy-16,4.1,3.8,hair,edge,.9);
+    line(c,[hx-fx*5-2,hy-17],[hx-fx*5+2,hy-18],light,.8);
+   }else if(style===17){
+    // Shoulder-length waves; the front stays clear of the eyes.
+    cap(-15,-8);
+    for(const side of [-1,1]){
+     c.beginPath();c.moveTo(hx+side*6,hy-12);c.quadraticCurveTo(hx+side*12,hy-2,hx+side*8,hy+7);
+     c.quadraticCurveTo(hx+side*12,hy+12,hx+side*5,hy+11);c.quadraticCurveTo(hx+side*3,hy+2,hx+side*6,hy-12);
+     c.fillStyle=hair;c.fill();c.strokeStyle=edge;c.lineWidth=.7;c.stroke();
+    }
+   }
+  }
+  if(!back){
+   const face=hx+fx*2;''')
+edit('sw.js','banco-jogo-v46','banco-jogo-v47')
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# Check reduced initial travel in a controlled empty passing lane, plus new-version deterministic games.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),P=require('./public/pitch.js'),E=require('./public/engine.js'),V=require('./public/match-2d.js');
+const s=E.fresh(312);E.choose(s,'pt1');const f=E.next(s);
+const template=[f.home,f.away].map(id=>{const t=E.team(s,id);const xi=E.lineup(t);return {id,name:t.name,tactic:'equilibrada',xi,bench:t.roster.filter(p=>!xi.some(x=>x.id===p.id)).map(p=>({...p,slot:p.pos}))}});
+const positions=Array.from({length:22},(_,j)=>[j,j===5?30:10+j%11*6,j===5?32:j<11?8:56]);
+const fixture={owner:5,positions,launch:{x:80,y:32,power:10,height:0}};
+const run=v=>P.simulate({version:v,seed:14173,sides:structuredClone(template)},true,fixture);
+const old=run(9),now=run(10),travel=a=>Math.hypot(a.precise[44]-30,a.precise[45]-32);
+const ratio=travel(now)/travel(old);A.ok(ratio>.78&&ratio<.90,'initial ball travel ratio '+ratio);
+let goals=0,shots=0,passes=0,completed=0;
+for(let seed=1;seed<=12;seed++){
+ const cfg={version:10,seed:seed*14173,sides:structuredClone(template)};
+ if(seed%4===0)cfg.sides[0].tactic='posse';if(seed%4===1)cfg.sides[0].tactic='direto';
+ const a=P.simulate(cfg,true),b=P.simulate(cfg);A.deepEqual(a.score,b.score);A.deepEqual(a.stats,b.stats);
+ A.equal(a.precise.length,(a.end+1)*48);
+ A.ok(a.precise.every(Number.isFinite));A.equal(a.stats[0].poss+a.stats[1].poss,100);
+ for(const t of a.stats){A.ok(t.passes>=t.complete);A.ok(t.shots>=t.on);passes+=t.passes;completed+=t.complete;shots+=t.shots;}
+ goals+=a.score[0]+a.score[1];
+}
+// Exercise all 18 hair branches using known deterministic identities.
+function hash(v){let h=2166136261;for(const x of String(v))h=Math.imul(h^x.charCodeAt(0),16777619)>>>0;return h;}
+const ids=new Map();for(let i=0;ids.size<18;i++)ids.set((hash('hair-'+i)>>>16)%18,'hair-'+i);
+const check=(...a)=>A.ok(a.every(Number.isFinite));
+const c={beginPath(){},closePath(){},moveTo:check,lineTo:check,quadraticCurveTo:check,fill(){},stroke(){},fillRect:check,arc:check,ellipse:check,save(){},restore(){},translate:check,scale:check,rotate:check,rect:check,clip(){},fillText(){}};
+const canvas={dataset:{},getContext:()=>c,addEventListener(){}};
+const draw=V.create(canvas,{boxX:14,boxY:13,smallX:5,smallY:7,goalY:4,spot:10,rx:8,ry:8});
+const players=[...ids.values()].map((id,j)=>({id,name:id,side:j%2,slot:'MED',num:j+1,uniform:{colors:['#316bb8','#194b84','#eeeedd','#316bb8']}}));
+const pts=players.map((_,j)=>[37+j%6*5,11+Math.floor(j/6)*20]);
+for(let i=0;i<4;i++)draw(players,pts,[50,32],2,i*.1,0,-1,{velocity:players.map(()=>[[1,0],[-1,0],[0,1],[0,-1]][i])},2);
+console.log('v4.7: initial ball travel ratio',ratio,'12 matches: goals/match',goals/12,'shots/match',shots/12,'pass completion',completed/Math.max(1,passes),'all 18 hairstyles drawn');"""],check=True)
