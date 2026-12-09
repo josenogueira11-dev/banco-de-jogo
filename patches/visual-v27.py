@@ -1677,3 +1677,125 @@ for(let i=0;i<ids.length;i+=6){
 }
 A.equal(hair.size,18);A.equal(faces.size,7);A.equal(builds.size,6);A.ok(count>1000);
 console.log('v4.9 visual checks: 18 hairstyles, 7 facial hair styles, 6 body builds, 8 action poses, keepers and both viewports; finite draw coordinates:',count);"""],check=True)
+
+
+# v5.0 — articulated 2D motion. No changes to simulation v11, ball, clock or camera.
+# Pose tracks are pure and measured in recorded simulation ticks, not wall-clock frames.
+p=root/'match-2d.js'
+before=p.read_text()
+edit('match-2d.js','function create(canvas,m){','''// Six-key continuous motion tracks, including anticipation and recovery.
+const tracks={
+ pass:[[-.65,0,0,0,0,0],[-.32,-.75,.12,-.15,.12,0],[0,1.05,.27,.12,.38,0],[.35,.67,.14,.18,.23,0],[.85,.08,.02,0,.03,0],[1.35,0,0,0,0,0]],
+ shot:[[-.85,0,0,0,0,0],[-.38,-1.15,.45,-.22,.35,0],[0,1.55,.65,.27,.70,0],[.44,1.1,.48,.30,.45,0],[1.15,.15,.06,.04,.05,0],[1.9,0,0,0,0,0]],
+ loft:[[-.8,0,0,0,0,0],[-.36,-.95,.32,-.20,.34,0],[0,1.4,.74,.12,.52,0],[.48,.9,.42,.18,.35,0],[1.3,0,0,0,0,0]],
+ receive:[[-.18,0,0,0,0,0],[0,.66,.28,-.10,.18,0],[.35,.28,.16,-.08,.12,0],[.85,0,0,0,0,0]],
+ header:[[-.55,0,0,0,0,0],[-.25,0,.22,-.1,.5,2],[0,.12,.35,.18,.85,9],[.35,0,.25,.10,.7,6],[.85,0,.28,-.1,.28,0],[1.6,0,0,0,0,0]],
+ throw:[[-.6,0,0,0,0,0],[-.3,0,0,-.12,1,0],[0,0,.1,.20,1,0],[.5,0,.02,.08,.6,0],[1.5,0,0,0,0,0]],
+ slide:[[-.25,0,0,0,0,0],[0,.95,.20,.75,.55,0],[.40,1.25,.25,1.32,.8,0],[1.0,1.05,.18,1.2,.6,0],[1.7,.45,.12,.6,.35,0],[2.5,0,0,0,0,0]],
+ save:[[-.35,0,0,0,0,0],[0,.42,.28,1.12,1,4],[.42,.80,.42,1.44,1,3],[1.0,.62,.20,1.2,.8,0],[1.7,.25,.13,.55,.4,0],[2.6,0,0,0,0,0]],
+ claim:[[-.3,0,0,0,0,0],[0,.15,.24,.14,1,5],[.4,0,.12,.04,.86,3],[.85,0,.18,0,.4,0],[1.5,0,0,0,0,0]],
+ block:[[-.25,0,0,0,0,0],[0,.42,.26,.18,.75,0],[.45,.22,.20,.1,.55,0],[1.2,0,0,0,0,0]],
+ goal:[[0,0,0,0,.2,0],[.4,0,.20,0,1,6],[.8,0,.1,0,1,1],[1.2,0,.24,0,.95,6],[1.6,0,.05,0,.8,0],[2.5,0,0,0,0,0]],
+ fall:[[-.1,0,0,0,0,0],[.25,.5,.18,1.25,.6,0],[.85,.65,.1,1.4,.5,0],[1.6,.25,.15,.7,.35,0],[2.6,0,0,0,0,0]]
+};
+function motionTrack(kind,age){
+ const aliases={penalty:'shot',keeperKick:'loft',cross:'loft',corner:'loft',freeKick:'shot',clear:'loft',cutback:'pass',indirect:'pass',keeperThrow:'throw',throwReady:'throw',tackle:'block',intercept:'receive'};
+ const a=tracks[aliases[kind]||kind];
+ if(!a||!Number.isFinite(age)||age<a[0][0]||age>a[a.length-1][0])return [0,0,0,0,0];
+ let i=1;while(i<a.length-1&&age>a[i][0])i++;
+ const l=a[i-1],r=a[i],u=clamp((age-l[0])/(r[0]-l[0]),0,1),t=u*u*(3-2*u);
+ return l.slice(1).map((v,j)=>lerp(v,r[j+1],t));
+}
+// Two-link knee/elbow solution in screen space; clamp distance to physical limb length.
+function joint(a,b,l1,l2,bend){
+ const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy),d=length||.001;
+ const dd=clamp(d,Math.abs(l1-l2)+.001,l1+l2-.001),ux=length?dx/d:0,uy=length?dy/d:1;
+ const along=(l1*l1-l2*l2+dd*dd)/(2*dd),h=Math.sqrt(Math.max(0,l1*l1-along*along));
+ const x=a[0]+ux*along-uy*h*bend,y=a[1]+uy*along+ux*h*bend;
+ return [[x,y],[a[0]+ux*dd,a[1]+uy*dd]];
+}
+function create(canvas,m){''')
+edit('match-2d.js','let w=1120,h=760,focus=null,old=[],lastTime=null,segmentId=null,hits=[],grass=null;','let w=1120,h=760,focus=null,old=[],lastTime=null,segmentId=null,hits=[],grass=null,lastOwner=-1,lastBall=null,receiveAt=new Map();')
+# Infer an ordinary first touch from an actual possession transition, not fabricated match events.
+edit('match-2d.js','  const pose=eff?.poses?.get(j),kind=pose?.kind,age=pose?.age??0,move=Math.hypot(dx,dy);','''  const same=oldP?.id===(p.id??p.name??j);
+  const local=receiveAt.get(j);
+  const pose=eff?.poses?.get(j)??(local!=null&&t-local<.85*.19?{kind:'receive',age:(t-local)/.19}:null);
+  const kind=pose?.kind,age=pose?.age??0,move=Math.hypot(dx,dy);''')
+edit('match-2d.js','  let angle=oldP?.angle??','  let angle=(same?oldP?.angle:null)??')
+edit('match-2d.js','  if(dt>0)angle+=Math.atan2(Math.sin(target-angle),Math.cos(target-angle))*Math.min(1,dt*22);\n  else angle=target;\n  let gait=oldP?.gait??j*.8;if(dt>0)gait+=Math.min(1.8,Math.max(0,move)*dt*13);\n  old[j]={x:pt[0],y:pt[1],angle,gait};','''  if(!same)angle=target;
+  else if(dt>0)angle+=Math.atan2(Math.sin(target-angle),Math.cos(target-angle))*(1-Math.exp(-dt*21));
+  // Distance-driven cadence locks stride to displacement and naturally slows as a player brakes.
+  const distance=same?Math.min(3,Math.hypot(pt[0]-oldP.x,pt[1]-oldP.y)):0;
+  let gait=same?oldP.gait:j*.8;
+  if(dt>0)gait+=distance*3.65;
+  const desired=clamp(move*1.25,0,1),motionBlend=eff?.reduced?0:same?lerp(oldP.blend??0,desired,1-Math.exp(-dt*15)):desired;
+  old[j]={x:pt[0],y:pt[1],angle,gait,blend:motionBlend,id:p.id??p.name??j};''')
+edit('match-2d.js','const action=!eff?.reduced&&age>=-.48&&age<=2.4','const action=!eff?.reduced&&age>=-.85&&age<=2.6')
+edit('match-2d.js','  const motion=eff?.reduced?0:clamp(move*1.25,0,1),step=Math.sin(gait)*motion;\n  const jumpHeight=jump?Math.max(0,Math.sin(Math.PI*(age+.48)/2.4))*7:celebrate?Math.abs(Math.sin(age*3))*3:Math.abs(step)*1.3;','''  const [kick,flex,tilt,arms,lift]=action?motionTrack(kind,age):[0,0,0,0,0];
+  const activeWeight=clamp(Math.abs(kick)*.7+Math.abs(tilt)*.9+arms*.4+lift*.07,0,1);
+  const motion=motionBlend*(1-activeWeight*.80),step=Math.sin(gait)*motion;
+  const jumpHeight=lift+Math.abs(step)*1.25;
+  const breathing=eff?.reduced?0:Math.sin(t*7+j*.71)*.30*(1-motion);
+  const crouch=(holding?.5:0)+(p.slot==='GR'&&!holding&&!diving?.8:0)+flex*1.3;''')
+edit('match-2d.js','  const swing=shoot?(age<0?-.75*Math.sin((age+.48)/.48*Math.PI/2):1.15*Math.max(0,1-age/1.2)):0;\n  const fall=diving?Math.sin(Math.PI*clamp(age/2.4,0,1)):0;','''  const swing=kick;
+  const fall=diving?clamp(Math.abs(tilt)/1.44,0,1):0;''')
+edit('match-2d.js','  const lean=clamp(fx*(motion*.16+fall*1.30),-1.4,1.4);','''  const lateral=Math.abs(fx)>.12?Math.sign(fx):((q>>>4)%2?1:-1);
+  const lean=clamp(fx*(motion*.17)+(diving?lateral:fx)*tilt,-1.46,1.46);
+  const sway=step*.48;''')
+edit('match-2d.js','c.translate(x,y-jumpHeight*factor);c.scale(factor*width,factor*stature);c.rotate(lean);','c.translate(x+sway*factor,y-jumpHeight*factor+(crouch+breathing)*factor);c.scale(factor*width,factor*stature);c.rotate(lean);')
+edit('match-2d.js','''   const a=side*step+(side===1?swing:0),sx=side*(4.4-sideView*1.2),stride=a*5.0;
+   const hip=[sx,-13],knee=[sx+fx*stride*.48,-8+fy*stride*.24],ankle=[sx+fx*stride,-2+fy*stride*.48];''','''   const phase=gait+(side===1?0:Math.PI),cycle=Math.sin(phase),toeLift=Math.max(0,Math.cos(phase))*motion*2.7;
+   const planted=side===-1&&Math.abs(swing)>.12;
+   const stride=(cycle*motion*(planted?.22:1)+(side===1?swing:0))*5.2;
+   const spread=diving?side*fall*2.8:0,sx=side*(4.4-sideView*1.2)+spread;
+   const hip=[sx+sway*.5,-13-crouch*.18];
+   const end=[sx+fx*stride+spread*.3,-1.1+fy*stride*.45-toeLift-(side===1?Math.abs(swing)*2.1:0)-crouch*.8];
+   const [knee,ankle]=joint(hip,end,6.6,7.0,(fx<-.10?-1:fx>.10?1:side));''')
+edit('match-2d.js','''   const raised=celebrate||throwing||jump,spread=diving||block?4:0;
+   const a=-side*step*4,shoulder=[side*7,-18],elbow=[side*(9+spread)+fx*a*.45,raised?-25:-13+fy*a*.4],end=[side*(10+spread)+fx*a,raised?-31:holding?-15:-10+fy*a*.7];
+   if(holding){end[0]=side*3+fx*5;end[1]=-16+fy*2;}''','''   const spread=diving?6*arms:block?4*arms:arms*2;
+   const a=-side*step*4,shoulder=[side*7,-20];
+   let wrist=[side*(9.6+spread)+fx*a,-10.0+fy*a*.65];
+   if(celebrate||throwing||jump||kind==='claim')wrist=[side*(9+arms*2),lerp(-10,-32,arms)];
+   if(diving)wrist=[side*(10+arms*5)+lateral*4*arms,-12-arms*7];
+   if(holding)wrist=[side*3+fx*5,-16+fy*2];
+   if(keeper&&!holding&&!diving&&kind!=='claim'&&!throwing)wrist=[side*(10.3+arms*2),-12.4-arms*2+fy*a*.5];
+   const [elbow,end]=joint(shoulder,wrist,6.8,6.2,side);''')
+# Keep motion state independent of player substitutions and halftime.
+edit('match-2d.js','if(segmentId!==segment){old=[];lastTime=null;focus=null;segmentId=segment;}','if(segmentId!==segment||lastTime!==null&&(t<lastTime||t-lastTime>.75)){old=[];lastTime=null;focus=null;segmentId=segment;lastOwner=-1;lastBall=null;receiveAt.clear();}')
+edit('match-2d.js','  if(!point||!point.every(Number.isFinite))return;\n  const target=point[0];','''  if(!point||!point.every(Number.isFinite))return;
+  if(lastBall&&owner>=0&&owner!==lastOwner&&!held&&Math.hypot(point[0]-lastBall[0],point[1]-lastBall[1])<10&&spots[owner]&&Math.hypot(point[0]-spots[owner][0],point[1]-spots[owner][1])<2.8)receiveAt.set(owner,t);
+  lastOwner=owner;lastBall=point.slice();
+  for(const [j,at] of receiveAt)if(t-at>.2)receiveAt.delete(j);
+  const target=point[0];''')
+edit('match-2d.js','return {create,cameraConfig};','return {create,cameraConfig,motionTrack,joint};')
+# Feed the full upcoming cue window to the 2D renderer instead of the old pixel-sprite anticipation interval.
+edit('match.js',"const early=['pass','shot','penalty','cross','loft','corner','freeKick','cutback','clear','keeperKick','keeperThrow','header'].includes(q.kind)?.48:0,age=frameTime-q.tick;","const early=['shot','penalty','cross','loft','corner','freeKick','clear','keeperKick'].includes(q.kind)?.85:['pass','cutback','keeperThrow','throw','header'].includes(q.kind)?.65:0,age=frameTime-q.tick;")
+edit('sw.js','banco-jogo-v49','banco-jogo-v50')
+assert before!=p.read_text()
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# Numeric motion checks, actual playback draw paths, and no new simulation events.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),V=require('./public/match-2d.js');
+for(const kind of ['pass','shot','loft','receive','header','throw','slide','save','claim','block','goal','fall','keeperKick','keeperThrow']){
+ for(let t=-1;t<=3;t+=.025){const a=V.motionTrack(kind,t);A.equal(a.length,5);A.ok(a.every(Number.isFinite));}
+ A.ok(V.motionTrack(kind,0).some(x=>Math.abs(x)>.01));
+ A.deepEqual(V.motionTrack(kind,4),[0,0,0,0,0]);
+}
+for(let x=-15;x<=15;x+=.5)for(let y=-15;y<=15;y+=.5){
+ const [k,e]=V.joint([0,0],[x,y],6.6,7,x<0?-1:1);
+ A.ok([...k,...e].every(Number.isFinite));
+ if(x||y){A.ok(Math.abs(Math.hypot(...k)-6.6)<1e-6);A.ok(Math.abs(Math.hypot(e[0]-k[0],e[1]-k[1])-7)<1e-6);}
+}
+let count=0;const ck=(...a)=>{A.ok(a.every(Number.isFinite));count++};
+const c={beginPath(){},closePath(){},moveTo:ck,lineTo:ck,quadraticCurveTo:ck,fill(){},stroke(){},fillRect:ck,arc:ck,ellipse:ck,save(){},restore(){},translate:ck,scale:ck,rotate:ck,rect:ck,clip(){},fillText(){}};
+const canvas={dataset:{},getContext:()=>c,addEventListener(){}};
+const draw=V.create(canvas,{boxX:14,boxY:13,smallX:5,smallY:7,goalY:4,spot:10,rx:8,ry:8});
+const players=Array.from({length:22},(_,j)=>({id:'motion-'+j,name:'P'+j,side:j>=11?1:0,slot:j%11===0?'GR':'MED',num:j+1,uniform:{colors:['#316bb8','#194b84','#eeeedd','#316bb8']}}));
+for(const [i,kind] of ['pass','shot','header','throw','save','slide','goal','block','receive','claim','fall'].entries()){
+ for(let n=0;n<28;n++){
+  const t=(n*.125-.85),pts=players.map((_,j)=>[40+j%11*.8+n*.035,10+Math.floor(j/11)*25]);
+  draw(players,pts,[45+n*.08,32],2,(t+.85)*.19,i,kind==='claim'&&n>8?0:-1,{poses:new Map([[0,{kind,age:t,dx:1}],[2,{kind,age:t,dy:1}]]),velocity:players.map(()=>[.6,.1]),ballHeight:.4},n<14?2:3);
+ }
+}
+A.ok(count>1000);console.log('v5.0: 14 motion tracks, two-link limb constraints, 308 animated frames; draw coordinates OK:',count);"""],check=True)
