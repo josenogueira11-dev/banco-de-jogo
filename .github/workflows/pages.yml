@@ -11,18 +11,14 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: github-pages
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    name: Compilar e validar
     runs-on: ubuntu-latest
     steps:
       - name: Obter ficheiros
@@ -35,18 +31,54 @@ jobs:
           cp -a source/dist/. public/
           test -f public/index.html
           touch public/.nojekyll
-      - name: Aplicar melhorias gráficas v2.7
+      - name: Aplicar melhorias e testar
         run: |
           python3 patches/visual-v27.py
-          node --check public/match.js
-          node --check public/reference-sprites.js
-      - name: Preparar Pages
-        uses: actions/configure-pages@v5
+          for script in public/*.js; do node --check "$script"; done
+          test -s public/index.html
+          test -s public/match-2d.js
       - name: Enviar site
         uses: actions/upload-pages-artifact@v4
         with:
           name: github-pages
           path: ./public
+
+  deploy:
+    name: Publicar GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Preparar Pages
+        uses: actions/configure-pages@v5
+      - name: Confirmar disponibilidade do pacote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 24); do
+            if result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false and .size_in_bytes > 0)] | length'); then
+              if [ "$result" = "1" ]; then
+                echo "Pacote github-pages confirmado pela API."
+                sleep 5
+                exit 0
+              fi
+              echo "Tentativa $attempt: pacotes válidos encontrados: $result"
+            else
+              echo "Tentativa $attempt: API temporariamente indisponível."
+            fi
+            sleep 5
+          done
+          echo "::error::Pacote github-pages não ficou disponível para publicação."
+          exit 1
       - name: Publicar
         id: deployment
         uses: actions/deploy-pages@v4
