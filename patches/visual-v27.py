@@ -2135,3 +2135,259 @@ const scenario={owner:5,positions,launch:{x:50,y:32,power:11,height:0,target:6}}
 const run=version=>P.simulate({version,seed:14173,sides:structuredClone(template)},true,scenario);
 const a=run(12),b=run(13);A.equal(a.precise[44],b.precise[44]);A.equal(a.precise[45],b.precise[45]);
 console.log('v5.2 benchmark (20 matches per version)',JSON.stringify(reports),'collective actions',JSON.stringify(tot),'pass launch unchanged');"""],check=True)
+
+
+# v5.3 — coach instructions, individual roles and deterministic live tactical changes.
+# Old saved matches (versions <=13) retain their original simulation.
+edit('engine.js','const cfg={version:13','const cfg={version:14')
+edit('pitch.js',' function simulate(cfg,record=false,scenario=null){',' function simulate(cfg,record=false,scenario=null){') if False else None
+edit('pitch.js','function simulate(cfg,record=false,scenario=null){','''const TACTICAL_FIELDS={
+ mentality:{label:'Mentalidade',options:['Defensiva','Equilibrada','Ofensiva']},
+ line:{label:'Linha defensiva',options:['Baixa','Normal','Alta']},
+ pressure:{label:'Pressão',options:['Contida','Normal','Intensa']},
+ width:{label:'Largura',options:['Estreita','Normal','Larga']},
+ tempo:{label:'Ritmo de circulação',options:['Paciente','Normal','Rápido']}
+};
+const INDIVIDUAL_ROLES={auto:'Automático',stay:'Ficar atrás',advance:'Subir e desmarcar',wide:'Abrir nas alas',inside:'Jogar por dentro',support:'Apoiar o portador',press:'Pressionar mais'};
+function normalizeTactics(raw){
+ const out={players:{}};
+ for(const k of Object.keys(TACTICAL_FIELDS)){const v=Number(raw?.[k]);out[k]=[-1,0,1].includes(v)?v:0;}
+ for(const [id,role] of Object.entries(raw?.players||{}).slice(0,40)){
+  if(typeof id==='string'&&id.length<=80&&!['__proto__','constructor','prototype'].includes(id)&&Object.hasOwn(INDIVIDUAL_ROLES,role)&&role!=='auto')out.players[id]=role;
+ }
+ return out;
+}
+function simulate(cfg,record=false,scenario=null){''')
+edit('pitch.js','const collective=cfg.version>=13,','const customTactics=cfg.version>=14,collective=cfg.version>=13,')
+edit('pitch.js',' const moves=new Map();let freshTouch=null;',''' const moves=new Map();let freshTouch=null;
+ const tactics=cfg.sides.map(t=>normalizeTactics(customTactics?t.instructions:null));
+ const orders=customTactics&&Array.isArray(cfg.tacticalChanges)?cfg.tacticalChanges.slice(0,40)
+  .filter(q=>q&&Number.isInteger(q.tick)&&q.tick>0&&q.tick<3200&&(q.side===0||q.side===1))
+  .map(q=>({tick:q.tick,side:q.side,instructions:normalizeTactics(q.instructions)}))
+  .sort((a,b)=>a.tick-b.tick):[];
+ let orderIndex=0;
+ const instruction=p=>customTactics?(tactics[p.i].players[p.id]||'auto'):'auto';''')
+# Team-plan width and depth choices are controlled by the trainer; neutral settings preserve v5.2.
+edit('pitch.js',"  const base=mode==='posse'?6:8;","  const base=(mode==='posse'?6:8)*(customTactics?1+tactics[i].width*.20:1);")
+edit('pitch.js',"cx+(quick?17:mode==='direto'?14:10)","cx+(quick?17:mode==='direto'?14:10)+(customTactics?tactics[i].mentality*3:0)")
+edit('pitch.js',"if(wide&&cx>43&&cx<79&&defenders.length>=3&&mode!=='contra'){","if(wide&&cx>43&&cx<79&&defenders.length>=3&&mode!=='contra'&&(!customTactics||tactics[i].mentality>=0)){")
+# Pressing selection: explicit settings tune the collective trigger and individual pressure priority.
+edit('pitch.js','const choices=live(i).filter(q=>q.row>0).map(p=>({p,d:dist(p,ref)+(p.row===1&&norm(i,ref.x)>56?5:0)})).sort((a,b)=>a.d-b.d);','''const choices=live(i).filter(q=>q.row>0).map(p=>({p,d:dist(p,ref)+(p.row===1&&norm(i,ref.x)>56?5:0)+(instruction(p)==='press'?-3:instruction(p)==='stay'?3:0)})).sort((a,b)=>a.d-b.d);''')
+edit('pitch.js',"const trigger=mode==='pressao'&&zone>22||mode!=='contra'&&zone>28&&zone<72&&Math.abs(owner.y-32)>13&&choices[0].d<5;","""const normalTrigger=mode==='pressao'&&zone>22||mode!=='contra'&&zone>28&&zone<72&&Math.abs(owner.y-32)>13&&choices[0].d<5;
+    const intensity=customTactics?tactics[i].pressure:0;
+    const trigger=intensity<0?false:intensity>0?zone>16&&choices[0].d<16:normalTrigger;""")
+# Tactical shape applies after collective roles, but before existing pressing/receiver/dead-ball overrides.
+edit('pitch.js','    const rank=pressing[p.i].indexOf(p.j);','''    if(customTactics&&!kick&&owner!==p){
+     const t=tactics[p.i],role=instruction(p),line=limitOffside(p.i);
+     let depth=norm(p.i,x),lateral=y;
+     if(own){
+      depth+=t.mentality*(p.row===1?2.1:4.2);
+      if(role==='stay')depth=Math.min(depth,bx-11,p.ax+10);
+      if(role==='advance')depth+=p.row===1?7:4.8;
+      if(role==='support'&&owner){
+       const ox=norm(p.i,owner.x),sy=p.ay<owner.y?-1:1;
+       depth=depth*.35+(ox-4)*.65;lateral=lateral*.35+clamp(owner.y+sy*8,6,58)*.65;
+      }
+     }else{
+      depth+=t.mentality*(p.row===3?2.5:1.6);
+      if(p.row===1)depth+=t.line*6.4;
+      else if(p.row===2)depth+=t.line*3.1;
+      if(role==='stay')depth-=3;
+     }
+     if(t.width!==0)lateral=32+(lateral-32)*(1+t.width*.22);
+     if(role==='wide')lateral=p.ay<32?Math.min(lateral,11):p.ay>32?Math.max(lateral,53):p.j%2?10:54;
+     if(role==='inside')lateral=32+(lateral-32)*.55;
+     // Only actively adjusted positions are re-clamped; neutral configuration is unchanged.
+     if(depth!==norm(p.i,x))x=norm(p.i,clamp(own&&line<100?Math.min(depth,line-.8):depth,6,93));
+     if(lateral!==y)y=clamp(lateral,5.5,58.5);
+    }
+    const rank=pressing[p.i].indexOf(p.j);''')
+edit('pitch.js','     x=ball.x+(rank?d*2:0);','''     x=ball.x+(rank?d*2:0);
+     if(customTactics&&rank===0&&owner&&owner.i!==p.i&&tactics[p.i].pressure<0&&dist(p,owner)>2.2)x=ball.x-d*1.9;''')
+# Passing rhythm is a decision preference, not the physical flight speed or TV playback clock.
+edit('pitch.js',"    if(crowded>=3&&Math.abs(p.y-32)>9&&(p.y-32)*(ty-32)<0&&v.openness>4&&v.path>2.7)v.value+=4.5;","""    if(crowded>=3&&Math.abs(p.y-32)>9&&(p.y-32)*(ty-32)<0&&v.openness>4&&v.path>2.7)v.value+=4.5;
+    if(customTactics){
+     const t=tactics[p.i],role=instruction(q);
+     v.value+=t.mentality*forward*.15+t.tempo*forward*.11+t.tempo*(v.d-15)*.12;
+     if(t.tempo<0&&v.d<19&&v.path>2)v.value+=2.6;
+     if(role==='support'&&v.d<16&&v.path>2)v.value+=3.0;
+     if(role==='advance'&&forward>3&&v.path>2.1)v.value+=2.5;
+     if(role==='wide'&&Math.abs(ty-32)>17&&v.path>2.3)v.value+=1.8;
+    }""")
+edit('pitch.js','   const decision=improved?held>=2&&(held%2===0||held>=9):held>=5&&(held%5===0||held>=22);','''   const tempo=customTactics?tactics[p.i].tempo:0;
+   const decision=customTactics&&tempo!==0?(tempo>0?held>=1:held>=3&&(held%3===0||held>=10)):improved?held>=2&&(held%2===0||held>=9):held>=5&&(held%5===0||held>=22);''')
+edit('pitch.js','if(r()<adjusted){shoot(p);write();continue;}','if(r()<(customTactics?clamp(adjusted*(1+tactics[p.i].mentality*.12),0,.98):adjusted)){shoot(p);write();continue;}')
+# Important: neutral mentality does not clamp the old probability differently.
+edit('pitch.js','customTactics?clamp(adjusted*(1+tactics[p.i].mentality*.12),0,.98):adjusted','customTactics&&tactics[p.i].mentality!==0?clamp(adjusted*(1+tactics[p.i].mentality*.12),0,.98):adjusted')
+# The order affects only the next unplayed simulation tick. No RNG is consumed by the order itself.
+edit('pitch.js','  keepShape();\n  if(kick){','''  while(orderIndex<orders.length&&orders[orderIndex].tick===tick){
+   const order=orders[orderIndex++];tactics[order.side]=order.instructions;teamPlan=null;
+   if(combination?.i===order.side)combination=null;
+   if(record)notices.push({tick,type:'AJUSTE TÁTICO',msg:'Novas instruções de '+C[order.side].name+'.',i:order.side});
+  }
+  keepShape();
+  if(kick){''')
+edit('pitch.js','return {simulate,traits,personality,BEHAVIOURS,FIELD','return {simulate,traits,personality,BEHAVIOURS,TACTICAL_FIELDS,INDIVIDUAL_ROLES,normalizeTactics,FIELD')
+# Pass both initial orders and scheduled in-match changes through the career engine.
+# The same saved match configuration is used by simulation, recording and replay.
+edit('engine.js','function sim(s,f){','function sim(s,f,tacticalChanges=[]){')
+edit('engine.js','const cfg={version:14,seed:1+Math.floor(rnd(s)*4294967294),sides:','const cfg={version:14,seed:1+Math.floor(rnd(s)*4294967294),...((hm||am)&&tacticalChanges.length?{tacticalChanges:tacticalChanges.map(q=>({tick:q.tick,side:hm?0:1,instructions:PitchAI.normalizeTactics(q.instructions)}))}:{}),sides:')
+edit('engine.js','return {id:t.id,name:t.name,tactic:user?s.tactic:t.base>=73?','return {id:t.id,name:t.name,...(user?{instructions:PitchAI.normalizeTactics(s.instructions)}:{}),tactic:user?s.tactic:t.base>=73?')
+edit('engine.js','function play(s){if(!s.me||ended(s))return null;','function play(s,tacticalChanges=[]){if(!s.me||ended(s))return null;')
+edit('engine.js','games.push({...sim(s,f),lg:l.id})','games.push({...sim(s,f,tacticalChanges),lg:l.id})')
+edit('engine.js','return {LEAGUES,POS,FORM,TACTICS,TRAIN,personality','return {LEAGUES,POS,FORM,TACTICS,TRAIN,TACTICAL_FIELDS:PitchAI.TACTICAL_FIELDS,INDIVIDUAL_ROLES:PitchAI.INDIVIDUAL_ROLES,normalizeTactics:PitchAI.normalizeTactics,personality')
+# Management UI: all fields save directly into the existing career.
+edit('app.js','function squad(){','''function tacticalPanel(t){
+ const v=E.normalizeTactics(s.instructions),fields=Object.entries(E.TACTICAL_FIELDS).map(([k,f])=>
+  '<label>'+H(f.label)+'<select data-tactical-field="'+k+'">'+f.options.map((name,i)=>'<option value="'+(i-1)+'" '+(v[k]===i-1?'selected':'')+'>'+H(name)+'</option>').join('')+'</select></label>').join('');
+ const rows=E.lineup(t,s.formation).map(p=>'<label class="tactical-player"><span>'+H(p.name)+' <small>'+H(p.slot)+'</small></span><select data-tactical-player="'+H(p.id)+'">'+opt(E.INDIVIDUAL_ROLES,v.players[p.id]||'auto')+'</select></label>').join('');
+ return panel('Instruções táticas','<p class="note">Personaliza o estilo base. O ritmo altera as decisões de passe, não a velocidade de visualização nem a força da bola.</p><div class="tactical-grid">'+fields+'</div><details class="tactical-individual"><summary>Instruções individuais do onze inicial</summary><div class="tactical-players">'+rows+'</div></details><button class="btn secondary" type="button" data-act="reset-tactics">Repor instruções</button>','<span class="pill">5.3</span>');
+}
+function squad(){''')
+edit('app.js'," panel('Jogadores',choicePos('squad-filter'"," tacticalPanel(t)+panel('Jogadores',choicePos('squad-filter'")
+edit('app.js',"if(a==='tab'){tab=k;render(true)}","if(a==='reset-tactics'){s.instructions=E.normalizeTactics(null);save();render();notify('Instruções repostas.')}else if(a==='tab'){tab=k;render(true)}")
+edit('app.js',"if(el.id==='behaviour-filter'){","if(el.dataset.tacticalField&&Object.hasOwn(E.TACTICAL_FIELDS,el.dataset.tacticalField)){s.instructions=E.normalizeTactics({...E.normalizeTactics(s.instructions),[el.dataset.tacticalField]:Number(el.value)});save();}else if(el.dataset.tacticalPlayer&&Object.hasOwn(E.INDIVIDUAL_ROLES,el.value)){const q=E.normalizeTactics(s.instructions);q.players[el.dataset.tacticalPlayer]=el.value;s.instructions=E.normalizeTactics(q);save();}else if(el.id==='behaviour-filter'){")
+# Pre-round snapshot supports transactional re-simulation. Never apply a revised career unless the
+# match viewer has verified that its complete already-played prefix is identical.
+edit('app.js','function watch(g,replay){','function watch(g,replay,preRound=null){')
+edit('app.js'," window.MatchViewer.open(target,g,[E.team(s,g.mine.home),E.team(s,g.mine.away)],replay,()=>{if(!replay){render(true);document.querySelector('[data-act=replay]')?.focus();}});",''' const side=g.mine.home===s.me?0:1;
+ const controls=!replay&&preRound&&g.mine.match?.pitch?.version>=14?{
+  side,initial:E.normalizeTactics(preRound.instructions),
+  roster:[...g.mine.match.pitch.sides[side].xi,...g.mine.match.pitch.sides[side].bench],
+  prepare(changes){
+   const trial=JSON.parse(JSON.stringify(preRound)),next=E.play(trial,changes);
+   if(!next?.mine?.match?.pitch)return null;
+   const live=PitchAI.simulate(next.mine.match.pitch,true);
+   const instructions=changes[changes.length-1]?.instructions;
+   trial.instructions=E.normalizeTactics(instructions);
+   return {live,commit(){s=trial;historyIndex=0;save();}};
+  }
+ }:null;
+ window.MatchViewer.open(target,g,[E.team(s,g.mine.home),E.team(s,g.mine.away)],replay,()=>{if(!replay){render(true);document.querySelector('[data-act=replay]')?.focus();}},controls);''')
+edit('app.js',"else if(a==='play'||a==='quick'){const g=E.play(s);if(g){historyIndex=0;save();if(a==='play'&&g.mine.match)watch(g,false);","else if(a==='play'||a==='quick'){const preRound=a==='play'?JSON.parse(JSON.stringify(s)):null,g=E.play(s);if(g){historyIndex=0;save();if(a==='play'&&g.mine.match)watch(g,false,preRound);")
+# Match viewer: keep the actual playback state; replace only the validated future recording.
+edit('match.js','function open(dialog,g,teams,replay,onClose){','function open(dialog,g,teams,replay,onClose,tacticalControls=null){')
+edit('match.js',' const f=g.mine,{players,events,live}=build(f),laws=(f.match.pitch?.version||0)>=4,m=dimensions(laws);',' const f=g.mine,{players,events,live:initialLive}=build(f),laws=(f.match.pitch?.version||0)>=4,m=dimensions(laws);\n let live=initialLive;')
+edit('match.js',' const moments=live?Array.from({length:live.end+1},()=>[]):null;\n if(moments){',''' let moments=null;
+ function rebuildMoments(){
+  moments=live?Array.from({length:live.end+1},()=>[]):null;
+  if(!moments)return;''')
+edit('match.js','  for(const list of moments)list.sort((a,b)=>(tag[b.kind]?.[2]||0)-(tag[a.kind]?.[2]||0)||b.tick-a.tick);\n }','  for(const list of moments)list.sort((a,b)=>(tag[b.kind]?.[2]||0)-(tag[a.kind]?.[2]||0)||b.tick-a.tick);\n }\n rebuildMoments();')
+# Testable prefix comparison; compare binary positions and exact recorded events.
+edit('match.js','function open(dialog,g,teams,replay,onClose,tacticalControls=null){','''function samePlayedPrefix(a,b,tick){
+ if(!a||!b||a.stride!==b.stride||tick>=a.end||tick>=b.end)return false;
+ const n=(tick+1)*a.stride;
+ for(let i=0;i<n;i++)if(a.data[i]!==b.data[i])return false;
+ if(a.precise&&b.precise)for(let i=0;i<(tick+1)*48;i++)if(a.precise[i]!==b.precise[i])return false;
+ for(const key of ['goals','notices','subEvents','cues']){
+  const filter=x=>(x[key]||[]).filter(q=>q.tick<=tick);
+  if(JSON.stringify(filter(a))!==JSON.stringify(filter(b)))return false;
+ }
+ return true;
+}
+function open(dialog,g,teams,replay,onClose,tacticalControls=null){''')
+# Existing match controls remain usable. Tactic panel pauses the match while the manager edits.
+edit('match.js',' dialog.onclose=()=>{done=true;cancelAnimationFrame(req);dialog.replaceChildren();onClose()};',''' if(tacticalControls&&live&&!replay&&PitchAI.normalizeTactics){
+  const button=element('button','btn secondary',controls,'Tática em direto');
+  button.type='button';
+  const panel=element('section','tv-tactical',frame);panel.hidden=true;
+  const title=element('h3','',panel,'Instruções durante o jogo');
+  const help=element('p','note',panel,'A partida fica em pausa enquanto ajustas a equipa. As ordens entram no próximo instante por jogar.');
+  const fields=element('div','tactical-grid',panel);
+  let current=PitchAI.normalizeTactics(tacticalControls.initial),draft=PitchAI.normalizeTactics(current),schedule=[];
+  let wasPaused=false;
+  const selects={};
+  function field(parent,label,options,value){
+   const l=element('label','',parent,label),sel=element('select','',l);
+   for(const [key,name] of options){const o=element('option','',sel,name);o.value=String(key);}
+   sel.value=String(value);return sel;
+  }
+  for(const [k,f] of Object.entries(PitchAI.TACTICAL_FIELDS)){
+   const select=field(fields,f.label,f.options.map((name,i)=>[i-1,name]),draft[k]);selects[k]=select;
+   select.onchange=()=>{draft[k]=Number(select.value);};
+  }
+  const player=field(panel,'Jogador',tacticalControls.roster.map(p=>[p.id,p.name+' · '+p.slot]),tacticalControls.roster[0]?.id||'');
+  const role=field(panel,'Instrução individual',Object.entries(PitchAI.INDIVIDUAL_ROLES),draft.players[player.value]||'auto');
+  player.onchange=()=>{role.value=draft.players[player.value]||'auto';};
+  role.onchange=()=>{draft.players[player.value]=role.value;};
+  const status=element('p','note',panel,'');status.setAttribute('role','status');
+  const actions=element('div','tv-controls',panel);
+  const apply=element('button','btn primary',actions,'Aplicar instruções'),cancel=element('button','btn secondary',actions,'Cancelar');
+  function closePanel(){
+   panel.hidden=true;button.disabled=done;
+   if(!wasPaused&&!done){paused=false;toggle.textContent='Pausar';prev=null;req=requestAnimationFrame(advance);}
+   toggle.disabled=done;
+  }
+  button.onclick=()=>{
+   if(done||!panel.hidden)return;
+   wasPaused=paused;paused=true;cancelAnimationFrame(req);toggle.textContent='Continuar';toggle.disabled=true;
+   draft=PitchAI.normalizeTactics(current);for(const [k,sel] of Object.entries(selects))sel.value=String(draft[k]);
+   role.value=draft.players[player.value]||'auto';status.textContent='';panel.hidden=false;
+   button.disabled=true;panel.scrollIntoView?.({block:'nearest'});
+  };
+  cancel.onclick=closePanel;
+  apply.onclick=()=>{
+   const prefix=Math.min(live.end,Math.floor(frameTime)+1),at=prefix+1;
+   if(at>=live.end||schedule.length>=40){status.textContent='Já não há margem para aplicar mais instruções neste jogo.';return;}
+   const next=PitchAI.normalizeTactics(draft);
+   if(JSON.stringify(next)===JSON.stringify(current)){closePanel();return;}
+   const proposal=schedule.filter(q=>q.tick<at).concat({tick:at,instructions:next});
+   apply.disabled=true;
+   try{
+    const revised=tacticalControls.prepare(proposal);
+    if(!revised||!samePlayedPrefix(live,revised.live,prefix))throw new Error('O passado da partida não foi preservado.');
+    revised.commit();live=revised.live;schedule=proposal;current=next;
+    progress.max=live.end;rebuildMoments();lastCue=null;visibleOwner=-2;
+    button.textContent='Tática · ajustada';closePanel();draw();
+   }catch(error){status.textContent='Não foi possível aplicar a alteração. As instruções anteriores continuam ativas.';console.error(error);}
+   finally{apply.disabled=false;}
+  };
+ }
+ dialog.onclose=()=>{done=true;cancelAnimationFrame(req);dialog.replaceChildren();onClose()};''')
+edit('match.js','return {build,open,chooseKits,kitDistance,playbackRate};','return {build,open,chooseKits,kitDistance,playbackRate,samePlayedPrefix};')
+p=root/'style.css'
+p.write_text(p.read_text()+'''
+/* v5.3 — tactical coach controls, mobile friendly */
+.tactical-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.tactical-grid label,.tactical-player,.tv-tactical>label{display:flex;flex-direction:column;gap:5px;font-size:.83rem}
+.tactical-grid select,.tactical-player select,.tv-tactical select{width:100%;min-width:0}
+.tactical-individual{margin:12px 0}.tactical-individual summary{cursor:pointer;font-weight:600;padding:8px 0}
+.tactical-players{display:grid;gap:8px;padding:8px 0}.tactical-player{display:grid;grid-template-columns:1fr minmax(110px,1fr);align-items:center}
+.tv-tactical{padding:14px;border:1px solid #6c837055;border-radius:12px;margin:10px 0;background:var(--panel,#182720)}
+.tv-tactical[hidden]{display:none!important}.tv-tactical h3{margin:0 0 6px}
+.tv-tactical .tv-controls{margin-top:12px}.tv-tactical>label{margin-top:8px}
+@media(min-width:850px){.tactical-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+''')
+edit('sw.js','banco-jogo-v52','banco-jogo-v53')
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# End-to-end tests: neutral equivalence, custom tactics, immutable replay config,
+# live prefix safety, career results/standings and saved replay equality.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),P=require('./public/pitch.js'),E=require('./public/engine.js'),M=require('./public/match.js');
+const s=E.fresh(312);E.choose(s,'pt1');const f=E.next(s);
+const template=[f.home,f.away].map(id=>{const t=E.team(s,id);const xi=E.lineup(t);return {id,name:t.name,tactic:'equilibrada',xi,bench:t.roster.filter(p=>!xi.some(x=>x.id===p.id)).map(p=>({...p,slot:p.pos}))}});
+const base={version:14,seed:14173,sides:structuredClone(template)},initial=P.simulate(base,true);
+const previous=P.simulate({...base,version:13},true);
+A.deepEqual(initial.data,previous.data);A.deepEqual(initial.score,previous.score);
+const attacking={mentality:1,line:1,pressure:1,width:1,tempo:1,players:{[template[0].xi[1].id]:'advance',[template[0].xi[5].id]:'support'}};
+const defensive={mentality:-1,line:-1,pressure:-1,width:-1,tempo:-1,players:{[template[0].xi[1].id]:'stay'}};
+const b=structuredClone(base);b.sides[0].instructions=attacking;
+const c=structuredClone(base);c.sides[0].instructions=defensive;
+const attack=P.simulate(b,true),defend=P.simulate(c,true);
+A.notDeepEqual(attack.data,defend.data);
+for(const cfg of [b,c]){const copy=JSON.stringify(cfg);const a=P.simulate(cfg,true),quick=P.simulate(cfg);A.equal(JSON.stringify(cfg),copy);A.deepEqual(a.score,quick.score);A.deepEqual(a.stats,quick.stats);}
+const orders=[{tick:600,side:0,instructions:attacking},{tick:1800,side:0,instructions:defensive}];
+const first=P.simulate({...base,tacticalChanges:orders.slice(0,1)},true),next=P.simulate({...base,tacticalChanges:orders},true);
+A.ok(M.samePlayedPrefix(initial,first,599));A.ok(M.samePlayedPrefix(first,next,1799));
+A.notDeepEqual(first.data,next.data);
+A.equal(next.notices.filter(q=>q.type==='AJUSTE TÁTICO').length,2);
+A.equal(P.normalizeTactics({width:8,tempo:-1,players:{x:'made-up',y:'press'}}).width,0);
+A.deepEqual(P.normalizeTactics({players:{x:'made-up',y:'press'}}).players,{y:'press'});
+const career=structuredClone(s),original=E.play(career),modified=structuredClone(s),updated=E.play(modified,[{tick:600,instructions:attacking}]);
+A.equal(modified.round,career.round);A.equal(updated.mine.match.pitch.tacticalChanges[0].side,updated.mine.home===s.me?0:1);
+const oldReplay=P.simulate(original.mine.match.pitch,true),newReplay=P.simulate(updated.mine.match.pitch,true);
+A.ok(M.samePlayedPrefix(oldReplay,newReplay,599));
+A.deepEqual(newReplay.score,[updated.mine.hg,updated.mine.ag]);
+A.deepEqual(newReplay.stats,updated.mine.stats);
+A.deepEqual(P.simulate(JSON.parse(JSON.stringify(updated.mine.match.pitch))).score,newReplay.score);
+console.log('v5.3: neutral v13 identical; attacking/defensive instructions distinct; two live orders preserve exact played prefix; persisted career and replay consistent. Scores:',initial.score,attack.score,defend.score,next.score);"""],check=True)
