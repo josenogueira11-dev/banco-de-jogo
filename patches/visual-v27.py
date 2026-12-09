@@ -735,3 +735,169 @@ const pts=players.map((_,j)=>[10+j%11*8,15+Math.floor(j/11)*25]);
 for(let i=0;i<4;i++)draw(players,pts.map(([x,y])=>[x+i*.1,y]),[50,32],2+i,i*.1,0,i===3?0:-1,{poses:new Map([[2,{kind:'shot',age:i*.3,dx:1}],[0,{kind:'save',age:i*.3}]]),hands:i===3?0:-1,velocity:players.map(()=>[.5,.1])},2);
 assert(count>1000);assert(canvas.width===1280&&canvas.height===720);console.log('Voxel render smoke test: OK',count);"""],check=True)
 print('v4.2: voxel renderer and roster, offline assets, syntax and rendering smoke test OK')
+
+
+# v4.3: voxel-only presentation, versioned decision and contact model
+edit('engine.js','const cfg={version:7','const cfg={version:8')
+edit('pitch.js','const modern=cfg.version>=7,','const improved=cfg.version>=8,modern=cfg.version>=7,')
+# Keep a single visible camera. The hidden SVG nodes are still used by legacy replay bookkeeping.
+p=root/'match.js';s=p.read_text()
+a=s.index(" const choices=element('div','tv-cameras',bar);")
+b=s.index("\n const liveLine=",a)
+s=s[:a]+""" const mode='wide';
+ pitch.toggleAttribute('hidden',true);canvas.hidden=false;pixels.hidden=true;
+ kicker.textContent=(replay?'REPETIÇÃO':live?'EM CAMPO':'DIA DE JOGO')+' · VOXEL';
+"""+s[b:]
+s=s.replace('const drawPixel=pixelCamera(pixels,m);','const drawPixel=null;')
+s=s.replace("const drawScene=globalThis.VoxelMatch?.create(canvas,m)||camera(canvas,m);","const drawScene=globalThis.VoxelMatch?.create(canvas,m);if(!drawScene)throw new Error('Motor voxel indisponível');")
+a=s.index("  if((mode==='pixel'||mode==='pixelWide')){",s.index('const effects=liveEffects(tick);')) if "  if((mode==='pixel'||mode==='pixelWide')){" in s[s.index('const effects=liveEffects(tick);'):] else s.index("  if(mode==='pixel'){",s.index('const effects=liveEffects(tick);'))
+b=s.index('\n }\n function draw()',a)
+s=s[:a]+"""  const prev=Math.max(0,tick-1),len=next-prev||1,prior=prev*stride;
+  effects.velocity=players.map((_,j)=>{
+   const k=j*3;return [(data[following+k]-data[prior+k])/(2.5*len),(data[following+k+1]-data[prior+k+1])/(4*len)];
+  });
+  drawScene(players,pts,point,2+height*4,frameTime*.19,inHalf?1:0,effects.hands,effects,ownerId);"""+s[b:]
+# Faster open play, preserve readable shot/save animations, ignore hidden keeper countdown.
+s=s.replace("const active=moments[tick]?.find(q=>tag[q.kind])||moments[tick+1]?.find(q=>tag[q.kind]?.[2]>=5);","const active=moments[tick]?.find(q=>tag[q.kind]&&q.kind!=='keeperCount')||moments[tick+1]?.find(q=>tag[q.kind]?.[2]>=5&&q.kind!=='keeperCount');")
+a=s.index("  const focusTempo=");b=s.index("\n",s.index("const tempo=",a))
+s=s[:a]+"""  const tempo=speed===1?(active?Math.min(normal,Math.max(4.5,tag[active.kind][1]*1.35)):Math.min(normal,phase===1?17:13.5)):active?Math.min(normal,tag[active.kind][1]*(speed>=4?.74:1)):normal;"""+s[b:]
+p.write_text(s)
+# Better off-ball shape: distinct support lanes, width, cover behind ball and realistic offside runs.
+edit('pitch.js',"return choices.slice(0,C[i].tactic==='pressao'&&possession!==i?2:1).map(z=>z.p.j);",'''return choices.slice(0,C[i].tactic==='pressao'&&possession!==i?2:1).map(z=>z.p.j);''')
+edit('pitch.js','    const rank=pressing[p.i].indexOf(p.j);','''    if(improved&&owner&&p!==owner&&!kick){
+     const ox=norm(p.i,owner.x),lane=(p.ay-32),side=lane===0?(p.j%2?1:-1):Math.sign(lane);
+     const line=limitOffside(p.i);
+     if(own){
+      if(p.row===3){
+       const depth=mode==='direto'||mode==='contra'?15:9;
+       const ahead=Math.min(line-1.6,Math.max(norm(p.i,x),ox+depth+(p.j%3)*1.6));
+       x=norm(p.i,clamp(ahead,10,92));
+       y=clamp(p.ay*.75+owner.y*.25+side*(Math.abs(lane)>12?3:0),7,57);
+      }else if(p.row===2){
+       const behind=mode==='posse'?-4:3;
+       x=norm(p.i,clamp(ox+behind+(p.j%3-1)*5,12,Math.min(83,line-1.6)));
+       y=clamp(owner.y*.35+p.ay*.65+side*3,7,57);
+      }else if(p.row===1){
+       x=norm(p.i,clamp(Math.min(norm(p.i,x),ox-12),8,70));
+      }
+      // A nearby support player opens a passing angle rather than running onto the carrier.
+      if(D(x-owner.x,y-owner.y)<7){y=clamp(owner.y+side*9,6,58);x=clamp(owner.x-d*(p.row===3?-5:5),5,95);}
+     }else{
+      // Non-pressing players screen the route to goal rather than chase as a pack.
+      if(p.row===1||p.row===2){x=norm(p.i,clamp(Math.min(norm(p.i,x),bx-(p.row===1?5:1)),7,86));}
+     }
+    }
+    const rank=pressing[p.i].indexOf(p.j);''')
+edit('pitch.js','    if(receiver===p.j){x=flight.tx;y=flight.ty}','''    if(receiver===p.j){x=flight.tx;y=flight.ty;
+     if(improved&&physical&&flight.height<.5){
+      const vx=ball.vx,vy=ball.vy,remaining=D(flight.tx-ball.x,flight.ty-ball.y);
+      if(remaining>3){const look=clamp(remaining/(D(vx,vy)||1),.3,1.3);x=clamp(flight.tx-vx*look*.25,5,95);y=clamp(flight.ty-vy*look*.25,5,59);}
+     }
+    }''')
+# Forward passing decisions use legal, open alternatives. Hard offside rejection only for new games.
+edit('pitch.js','   const v=passScore(p,q,tx,ty,opps,line,mode);','''   if(improved&&!forced&&line<100&&norm(p.i,q.x)>line+1.15)continue;
+   const v=passScore(p,q,tx,ty,opps,line,mode);
+   if(improved){
+    const forward=(tx-p.x)*side,space=v.openness,pressure=nearest(opps,p)[1];
+    const creative=personality(p)[3]/99,retain=personality(p)[5]/99;
+    v.value+=Math.min(10,space)*.55+Math.min(5,v.path)*.65;
+    v.value-=v.path<1.6?(1.6-v.path)*(4+retain*2):0;
+    if(pressure<3.5&&v.d<18)v.value+=3.5;
+    if(mode==='direto'||mode==='contra')v.value+=forward*.14*creative;
+    if(mode==='posse')v.value-=Math.max(0,v.d-22)*.16;
+   }''')
+edit('pitch.js','   if(modern&&p.row>0&&held>=2&&(held%3===0||held>=15)&&range<30&&angle<21){','   if(modern&&p.row>0&&held>=(improved?1:2)&&(improved||held%3===0||held>=15)&&range<30&&angle<21){')
+edit('pitch.js','    if(r()<chance){shoot(p);write();continue;}','''    const openGoal=improved&&range<12&&angle<8&&lane>1.15&&gap>1.4;
+    const adjusted=improved?(openGoal?Math.max(.88,chance):chance*(lane<.9?.32:range>19?.48:.76)):chance;
+    if(r()<adjusted){shoot(p);write();continue;}''')
+edit('pitch.js','   const decision=held>=5&&(held%5===0||held>=22);','   const decision=improved?held>=2&&(held%2===0||held>=9):held>=5&&(held%5===0||held>=22);')
+edit('pitch.js','else if(decision&&(gap<7||held>=15||r()<.38))','else if(decision&&(gap<7||held>=(improved?8:15)||r()<.38))')
+# Body collisions use a tighter metric radius, three solver passes and damp inward velocity.
+edit('pitch.js','   for(let a=0;a<ps.length;a++)for(let b=a+1;b<ps.length;b++){','   for(let iter=0;iter<(improved?3:1);iter++)for(let a=0;a<ps.length;a++)for(let b=a+1;b<ps.length;b++){')
+edit('pitch.js','    if(Math.abs(dx)>=1.10||Math.abs(dy)>=1.10)continue;','    const body=improved?.94:1.10;\n    if(Math.abs(dx)>=body||Math.abs(dy)>=body)continue;')
+edit('pitch.js','    if(gap>=1.10)continue;','    if(gap>=body)continue;')
+edit('pitch.js','move=(1.10-gap)*.51','move=(body-gap)*.51')
+edit('pitch.js','const d=-closing*.43','const d=-closing*(improved?.50:.43)')
+# Challenge radius measured relative to actual ball, not the carrier alone.
+edit('pitch.js','  if(held<3||held%3!==0||p.row===0||gap>(cfg.version>=2?2.36:1.92))return false;','''  if(held<3||held%3!==0||p.row===0||gap>(improved?1.95:cfg.version>=2?2.36:1.92))return false;
+  if(improved&&dist(p,ball)>1.65)return false;''')
+edit('pitch.js','  if(!slide&&gap>1.92)return false;','  if(!slide&&gap>(improved?1.38:1.92))return false;')
+# Swept ball hitbox: first intersection with a physical contact radius, with altitude gating.
+# No dependence on end-of-tick proximity alone.
+p=root/'pitch.js';s=p.read_text()
+a=s.index('   const v=step>.05?clamp(');b=s.index('\n  }\n  if(found)',a)
+old=s[a:b]
+new="""   if(improved){
+    const dot=(p.x-ax)*ball.vx+(p.y-ay)*ball.vy;
+    const closest=step>.001?clamp(dot/(step*step),0,edge.k):0;
+    const nearX=ax+ball.vx*closest,nearY=ay+ball.vy*closest;
+    const keeper=p.row===0&&inside(p.i,nearX,nearY);
+    const reach=keeper?(flight?.shot?clamp(1.05+(p.reflex-60)*.015,.82,1.70):clamp(1.02+(p.handling-60)*.012,.78,1.48)):flight?.to===p.j?clamp(.88+(p.touch-60)*.009,.72,1.27):flight?.shot?.67:.78;
+    const radius=reach+BALL_R*Math.min(X,Y);
+    const maxHeight=keeper?clamp(2.42+(p.reflex-60)*.014,2.1,2.95):flight?.pass?clamp(1.85+(p.aerial-60)*.012,1.50,2.30):1.42;
+    const c=(p.x-ax)**2+(p.y-ay)**2-radius*radius;
+    const disc=dot*dot-step*step*c;
+    if(step>.001&&disc<0||step<=.001&&c>0)continue;
+    const enter=step>.001?Math.max(0,(dot-Math.sqrt(Math.max(0,disc)))/(step*step)):0;
+    const leave=step>.001?Math.min(edge.k,(dot+Math.sqrt(Math.max(0,disc)))/(step*step)):0;
+    if(enter>leave||enter>edge.k)continue;
+    let contact=null;
+    for(let n=0;n<=8;n++){
+     const v=enter+(leave-enter)*n/8,z=zAt(v);
+     if(z<=maxHeight&&(!keeper||inside(p.i,ax+ball.vx*v,ay+ball.vy*v))){contact=v;break;}
+    }
+    if(contact===null)continue;
+    const gap=D(p.x-ax-ball.vx*contact,p.y-ay-ball.vy*contact);
+    if(contact<first-1e-8||Math.abs(contact-first)<1e-8&&gap<bestGap){found=p;first=contact;bestGap=gap;}
+   }else{
+"""+old+"""
+   }"""
+s=s[:a]+new+s[b:];p.write_text(s)
+# High-speed imperfect first touches and blocks keep some momentum rather than snapping onto a player.
+edit('pitch.js','   const airFinish=flight?.pass&&from.i===p.i','''   if(improved&&!legalArea&&flight&&!flight.shot&&receiveHeight<1.5&&step>6.8){
+    const control=clamp(.90+(p.touch-65)*.004-Math.max(0,step-8)*.026,.55,.98);
+    if(r()>control){
+     touchBy=p;flight=null;skipTouchUntil=tick+1;mustTouch=null;offsideWave=null;previous=null;
+     ball.vx=ball.vx*.27+(p.vx||0)*.20;ball.vy=ball.vy*.27+roll(.65);ball.z=Math.min(.35,receiveHeight*.35);ball.vz=.22;
+     cue('block',p,{span:2.2});return;
+    }
+   }
+   const airFinish=flight?.pass&&from.i===p.i''')
+# Energy loss depends on impact velocity.
+edit('pitch.js','     const bounced=Math.abs(ball.vz-G)*.29;','''     const impact=improved?Math.sqrt(Math.max(0,ball.vz*ball.vz+2*G*Math.max(0,airborneStartZ))):Math.abs(ball.vz-G);
+     const bounced=impact*(improved?.36:.29);''')
+edit('pitch.js','  const airborne=physical&&(ball.z>.001||ball.vz>.001);','  const airborneStartZ=ball.z,airborne=physical&&(ball.z>.001||ball.vz>.001);')
+edit('pitch.js','     ball.vx*=.78;ball.vy*=.78;','     ball.vx*=improved?.82:.78;ball.vy*=improved?.82:.78;')
+edit('pitch.js','const factor=step<.24?0:flight?.pass&&flight.moved<flight.length+1?.91:.84;','const factor=improved?(step<.13?0:flight?.pass&&flight.moved<flight.length+1?.94:.89):step<.24?0:flight?.pass&&flight.moved<flight.length+1?.91:.84;')
+# Continuous roll to a stop on out-of-play trajectories, then a short explicit dead-ball reset.
+edit('pitch.js',"    restart('throw',side,clamp(ball.x,5,95),physical?clamp(ball.y,4,60):ball.y,5);",'''    const exit={...ball};
+    restart('throw',side,clamp(ball.x,5,95),physical?clamp(ball.y,4,60):ball.y,improved?7:5);
+    if(improved){kick.retrieval={...exit,start:tick};ball.x=exit.x;ball.y=exit.y;ball.z=exit.z;}''')
+edit('pitch.js',"    restart('goalKick',defend,gx(attack)-dir(attack)*(laws?GOAL_AREA_X:5),ball.y>32?35:29,6);",'''    const exit={...ball};
+    restart('goalKick',defend,gx(attack)-dir(attack)*(laws?GOAL_AREA_X:5),ball.y>32?35:29,improved?12:6);
+    if(improved){kick.retrieval={...exit,start:tick};ball.x=exit.x;ball.y=exit.y;ball.z=exit.z;}''')
+edit('pitch.js','const ox=clamp(a.x+side*Math.min(1.6,Math.abs(a.vx)*.6),1,99);','const ox=clamp(a.x+(improved?Math.sign(a.vx):side)*Math.min(1.6,Math.abs(a.vx)*.6),1,99);')
+edit('pitch.js','const t=clamp((age-3)/7,0,1),u=t*t*(3-2*t);','const t=clamp((age-3)/(improved?Math.max(1,run.at-a.start-4):7),0,1),u=t*t*(3-2*t);')
+# Renderer reads exact height and velocity from simulation, and corrects half-time facing resets.
+edit('match-voxel.js','z=held?1.35:.19+Math.max(0,ballZ-2)*.22;','z=held?1.35:.11+Math.max(0,ballZ-2)*.25;')
+edit('sw.js','banco-jogo-v42','banco-jogo-v43')
+# Reproducibility and bounds: recorded and non-recorded runs must match for the new version.
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+subprocess.run(['node','-e',"""const assert=require('node:assert/strict');
+const P=require('./public/pitch.js'),E=require('./public/engine.js');
+const s=E.fresh(312);E.choose(s,'pt1');const f=E.next(s);
+const template=[f.home,f.away].map(id=>{const t=E.team(s,id);const xi=E.lineup(t);return {id,name:t.name,tactic:'equilibrada',xi,bench:t.roster.filter(p=>!xi.some(x=>x.id===p.id)).map(p=>({...p,slot:p.pos}))}});
+let shots=0,goals=0,passes=0,complete=0;
+for(let seed=1;seed<=20;seed++){
+ const cfg={version:8,seed:seed*14173,sides:structuredClone(template)};
+ if(seed%4===0)cfg.sides[0].tactic='posse';if(seed%4===1)cfg.sides[0].tactic='direto';
+ const a=P.simulate(cfg,true),b=P.simulate(cfg);
+ assert.deepEqual(a.score,b.score);assert.deepEqual(a.stats,b.stats);
+ assert.equal(a.data.length,(a.end+1)*a.stride);
+ for(const t of a.stats){assert(t.passes>=t.complete);assert(t.shots>=t.on);assert(t.subs<=5);shots+=t.shots;passes+=t.passes;complete+=t.complete;}
+ assert.equal(a.stats[0].poss+a.stats[1].poss,100);
+ for(let i=0;i<=a.end;i++){const k=i*a.stride;assert(a.data[k+66]<=250);assert(a.data[k+67]<=252);assert(a.data[k+68]<=240);}
+ goals+=a.score[0]+a.score[1];
+}
+console.log('v4.3 20 deterministic games: goals/match',goals/20,'shots/match',shots/20,'pass completion',complete/Math.max(1,passes));"""],check=True)
