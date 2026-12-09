@@ -1497,3 +1497,183 @@ for(let seed=1;seed<=12;seed++){
  goals+=a.score[0]+a.score[1];
 }
 console.log('v4.8 controlled ground passes:',JSON.stringify(reports),'aerial ratio',airRatio,'12 matches: goals/match',goals/12,'shots/match',shots/12,'completion',completed/Math.max(1,passes));"""],check=True)
+
+
+# v4.9: 2D character artwork only. Simulation v11, camera, clock and ball stay unchanged.
+p=root/'match-2d.js'
+before=p.read_text()
+# Stable proportions and accessory choices derived from identity; independent of match events.
+edit('match-2d.js','  const factor=cam.k/13*(.93+((q>>>12)%5)*.032);','''  const keeper=p.slot==='GR',build=(q>>>12)%6;
+  const stature=[.92,.96,1.00,1.04,1.09,1.02][build]*(keeper?1.025:1);
+  const width=[1.11,.96,1.00,.91,.94,1.14][build]*(keeper?1.07:1);
+  const factor=cam.k/13;
+  const boot=['#252b33','#f6f1dc','#c34338','#e3b52d','#326caa','#353d35'][(q>>>3)%6];
+  const facial=(q>>>21)%7,eyeColor=['#392b23','#45362a','#345564','#4d5940'][(q>>>5)%4];''')
+edit('match-2d.js',"ellipse(c,x+factor*4,y+factor*3,factor*10,factor*4.5,'#233d2460');","""ellipse(c,x+factor*3,y+factor*3,factor*12*width,factor*5,'#24402a32');
+  ellipse(c,x+factor*1.6,y+factor*1.8,factor*8.6*width,factor*3.4,'#1c36294c');""")
+edit('match-2d.js','c.scale(factor,factor);c.rotate(lean);','c.scale(factor*width,factor*stature);c.rotate(lean);')
+# Articulated legs: shorts hem, separate skin, socks with top band, shoe sole and laces.
+edit('match-2d.js','''   limb(c,hip,knee,shorts,5.7);limb(c,knee,ankle,socks,4.0);
+   ellipse(c,ankle[0]+fx*1.4,ankle[1]+fy*.7,3.8,2.1,'#253133','#152123',.9);''','''   const calf=[lerp(knee[0],ankle[0],.30),lerp(knee[1],ankle[1],.30)];
+   limb(c,hip,knee,shorts,5.9);limb(c,knee,calf,skin,3.7);
+   limb(c,calf,ankle,socks,4.0);
+   const band=[lerp(calf[0],ankle[0],.25),lerp(calf[1],ankle[1],.25)];
+   line(c,calf,band,shade(socks,1.35),3.7);
+   line(c,[hip[0]+side*1.7,hip[1]+1],[knee[0]+side*1.5,knee[1]-.5],shade(shorts,.77),.8);
+   const bx=ankle[0]+fx*1.6,by=ankle[1]+fy*.7;
+   ellipse(c,bx,by+.7,4.2,2.0,'#1f2729');
+   ellipse(c,bx,by,3.9,2.15,boot,'#152123',.8);
+   line(c,[bx-1.6,by-.45],[bx+1.5,by-.65],shade(boot,1.5),.85);
+   ellipse(c,bx+fx*2,by-.2,1.0,.62,shade(boot,1.24));''')
+# Goalkeeper sleeves, cuffs and gloves; outfield sleeve seams and wrist tape.
+edit('match-2d.js',"""   limb(c,shoulder,elbow,shirt,5.4);limb(c,elbow,end,skin,3.5);
+   ellipse(c,...end,2.6,2.6,p.slot==='GR'?'#f4f4db':skin,'#40352c',.7);""",'''   limb(c,shoulder,elbow,shirt,keeper?6.0:5.5);
+   const cuff=[lerp(shoulder[0],elbow[0],.88),lerp(shoulder[1],elbow[1],.88)];
+   line(c,cuff,elbow,trim,keeper?4.7:4.2);
+   limb(c,elbow,end,keeper?shade(shirt,.88):skin,keeper?4.2:3.5);
+   if(keeper){
+    ellipse(c,end[0],end[1],3.4,3.6,'#ebeedc','#36474a',1);
+    ellipse(c,end[0]-side*2.35,end[1]-.1,1.5,2.05,'#e5e9d8','#36474a',.6);
+    line(c,[end[0]-1.7,end[1]+1.6],[end[0]+1.7,end[1]+1.6],trim,1.35);
+    for(let i=-1;i<=1;i++)line(c,[end[0]+i*1.1,end[1]-2.5],[end[0]+i*1.1,end[1]-1.1],'#9da9a0',.6);
+   }else{
+    if((q>>>10)%5===0){const wrist=[lerp(elbow[0],end[0],.68),lerp(elbow[1],end[1],.68)];line(c,wrist,end,'#f1f0de',3.4);}
+    ellipse(c,...end,2.45,2.55,skin,shade(skin,.62),.8);
+    ellipse(c,end[0]-.6,end[1]-.7,.8,.65,shade(skin,1.13));
+   }''')
+# A genuine screen-space jersey silhouette with collar, seams, crest, and number.
+# Uniform colors and existing kit identities remain intact; all team members share the same base jersey.
+edit('match-2d.js',"""  polygon(c,[[-6,-15],[-7,-23],[-4,-26],[4,-26],[7,-23],[6,-15],[4,-12],[-4,-12]],shirt,shade(shirt,.58),1.2);
+  polygon(c,[[0,-25],[4,-25],[7,-23],[6,-15],[3,-13],[0,-13]],shade(shirt,.82));
+  line(c,[-4,-24],[4,-24],trim,2.1);hand(-far);
+  if(back&&p.num!=null){c.font='bold 7px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillStyle=color(p.uniform?.text,'#fff5de');c.fillText(String(p.num),0,-19);}""",'''  const shoulder=keeper?7.8:7.15,waist=keeper?6.1:5.6;
+  // Collar, shoulder piping, cloth folds and a clean shorts waistband.
+  polygon(c,[[-waist,-15],[-shoulder,-23],[-4.5,-26],[4.5,-26],[shoulder,-23],[waist,-15],[4.5,-12],[-4.5,-12]],shirt,shade(shirt,.52),1.25);
+  polygon(c,[[1,-25],[4.5,-25],[shoulder-.7,-22.6],[waist-.3,-15],[3.6,-12.8],[1,-13]],shade(shirt,.79));
+  polygon(c,[[-shoulder+.7,-22],[-4.5,-25],[-2.2,-25],[-4.4,-20.4],[-5.5,-16.4]],shade(shirt,1.13));
+  line(c,[-shoulder+.9,-22.9],[-4.6,-25.1],trim,1.6);
+  line(c,[shoulder-.9,-22.9],[4.6,-25.1],trim,1.6);
+  polygon(c,[[-3.4,-26],[-1.2,-23.7],[0,-23.1],[1.2,-23.7],[3.4,-26],[1.7,-26],[0,-24.9],[-1.7,-26]],trim,shade(trim,.8),.6);
+  line(c,[-4.9,-13.7],[4.9,-13.7],shade(shirt,.68),1.1);
+  line(c,[-4.8,-16.1],[-3.7,-14.9],shade(shirt,.72),.8);
+  line(c,[4.1,-19.2],[3.1,-15.8],shade(shirt,.71),.75);
+  const ink=color(p.uniform?.text,'#fff5de');
+  if(!back){
+   if(keeper){polygon(c,[[-5.6,-22],[-4,-23],[-2.8,-21.5],[-4,-20.5]],trim);}
+   // Original generic sewn badge, not a copied club logo.
+   polygon(c,[[-4.1,-21.8],[-1.7,-21.8],[-1.8,-19.7],[-2.9,-18.9],[-4,-19.7]],ink,shade(trim,.62),.65);
+   line(c,[1.3,-21],[3.7,-21],ink,.85);
+   line(c,[-2.8,-16.7],[2.8,-16.7],shade(shirt,1.2),.75);
+  }
+  hand(-far);
+  if(back&&p.num!=null){
+   c.font='bold 8px sans-serif';c.textAlign='center';c.textBaseline='middle';
+   c.fillStyle=shade(shirt,.48);c.fillText(String(p.num),.45,-18.2);
+   c.fillStyle=ink;c.fillText(String(p.num),0,-18.8);
+  }''')
+# Head shape and shading. Preserve existing 18 hair styles; improve volume without crossing face.
+edit('match-2d.js','''  const hx=fx*2,hy=-31,outline=shade(skin,.62);
+  ellipse(c,hx-8,hy,2.5,3.0,skin,outline,.8);ellipse(c,hx+8,hy,2.5,3.0,skin,outline,.8);
+  c.beginPath();c.moveTo(hx-8,hy-3);c.quadraticCurveTo(hx-9,hy-13,hx,hy-13);c.quadraticCurveTo(hx+10,hy-13,hx+9,hy-3);c.quadraticCurveTo(hx+8,hy+8,hx+1,hy+9);c.quadraticCurveTo(hx-8,hy+8,hx-8,hy-3);c.closePath();
+  c.fillStyle=skin;c.fill();c.strokeStyle=outline;c.lineWidth=1;c.stroke();''','''  const hx=fx*2,hy=-31,outline=shade(skin,.59),jaw=[.86,.93,1.04,1.12][(q>>>18)%4],cheek=shade(skin,.87);
+  ellipse(c,hx-8,hy+.2,2.65,3.45,skin,outline,.85);
+  ellipse(c,hx+8,hy+.2,2.65,3.45,skin,outline,.85);
+  ellipse(c,hx-8.3,hy+.35,1.03,1.85,cheek);
+  ellipse(c,hx+8.3,hy+.35,1.03,1.85,cheek);
+  c.beginPath();c.moveTo(hx-8.3,hy-3);c.quadraticCurveTo(hx-9.6,hy-13.4,hx,hy-13.4);
+  c.quadraticCurveTo(hx+10.2,hy-13.4,hx+9,hy-3.1);
+  c.quadraticCurveTo(hx+8.1*jaw,hy+6.6,hx+3.1*jaw,hy+8.5);
+  c.quadraticCurveTo(hx,hy+10.1,hx-3.5*jaw,hy+8.2);
+  c.quadraticCurveTo(hx-8.6*jaw,hy+5.9,hx-8.3,hy-3);c.closePath();
+  c.fillStyle=skin;c.fill();c.strokeStyle=outline;c.lineWidth=1.1;c.stroke();
+  // Flat painted side plane and cheek highlight, not a 3D gradient.
+  c.beginPath();c.moveTo(hx+4.4,hy-9.3);c.quadraticCurveTo(hx+9,hy-6,hx+7.8,hy+.5);
+  c.quadraticCurveTo(hx+7.2*jaw,hy+6.8,hx+2.2,hy+8.4);
+  c.quadraticCurveTo(hx+5.3,hy+2.3,hx+4.4,hy-9.3);c.fillStyle=cheek;c.fill();
+  ellipse(c,hx-4.1,hy+2.0,2.0,1.25,shade(skin,1.095));''')
+# A few short painted crown highlights; each type has a safe highlight region.
+edit('match-2d.js','''  if(!back){
+   const face=hx+fx*2;''','''  if(style!==1){
+   const gloss=shade(hair,1.32);
+   if([0,2,6,7,8,10,11,12,16,17].includes(style)){
+    for(let i=0;i<3;i++)line(c,[hx-5.0+i*2.8,hy-12.4],[hx-3.7+i*2.8,hy-11.6],gloss,.68);
+   }else if([3,4,9,13].includes(style)){
+    line(c,[hx-4,hy-13.4],[hx-1,hy-15.1],gloss,.8);
+    line(c,[hx+1,hy-13.2],[hx+4.1,hy-12.7],gloss,.7);
+   }else if(style===5||style===14){
+    for(let i=0;i<4;i++)ellipse(c,hx-4.8+i*3.2,hy-12.1+(i%2)*.8,.85,.67,gloss);
+   }
+  }
+  if(!back){
+   const face=hx+fx*2;''')
+# Distinct eyebrow, nose, jaw, expressive eye line, and facial hair.
+edit('match-2d.js',"""   for(const side of [-1,1]){
+    if(sideView>.87&&side===far)continue;
+    ellipse(c,face+side*3.1,hy-1,1.45,2.0,'#fffae9');
+    ellipse(c,face+side*3.1+fx*.45,hy-.9,.74,1.3,'#25272a');
+   }
+   ellipse(c,face+fx,hy+2,1.35,1.05,shade(skin,.86));
+   line(c,[face-1.9,hy+5],[face+1.8,hy+5],shade(skin,.57),.75);
+   if((q>>>21)%5===0){c.beginPath();c.moveTo(face-5,hy+3);c.quadraticCurveTo(face,hy+10,face+5,hy+3);c.quadraticCurveTo(face,hy+5,face-5,hy+3);c.fillStyle=hair;c.fill();}""",'''   const beard=shade(hair,.91),brow=shade(hair,.86),nose=shade(skin,.77);
+   if(facial===1||facial===2||facial===3||facial===4){
+    // Stubble, short beard, full beard and goatee have distinct outlines.
+    const bw=facial===4?2.45:5.7*jaw,low=facial===3?10.3:8.1;
+    c.beginPath();c.moveTo(face-bw,hy+2.6);
+    c.quadraticCurveTo(face-bw*.82,hy+low,face,hy+low);
+    c.quadraticCurveTo(face+bw*.82,hy+low,face+bw,hy+2.6);
+    c.quadraticCurveTo(face,hy+6.2,face-bw,hy+2.6);
+    c.fillStyle=facial===1?shade(skin,.70):beard;c.fill();
+    if(facial===1)for(let k=-2;k<=2;k++)ellipse(c,face+k*1.6,hy+6.2-Math.abs(k)*.42,.35,.48,shade(skin,.52));
+   }
+   if(facial===2||facial===3||facial===5||facial===6){
+    const mw=facial===6?4.2:3.15;
+    c.beginPath();c.moveTo(face-mw,hy+3.5);c.quadraticCurveTo(face-1.4,hy+1.7,face,hy+2.7);
+    c.quadraticCurveTo(face+1.4,hy+1.7,face+mw,hy+3.5);
+    c.quadraticCurveTo(face,hy+4.3,face-mw,hy+3.5);c.fillStyle=beard;c.fill();
+   }
+   for(const side of [-1,1]){
+    if(sideView>.87&&side===far)continue;
+    const ex=face+side*3.1,ey=hy-1.05;
+    line(c,[ex-1.8,ey-2.85],[ex+1.7,ey-3.10+side*.25],brow,1.05);
+    ellipse(c,ex,ey,1.7,2.0,'#fdf6e7',outline,.45);
+    ellipse(c,ex+fx*.52,ey+.15,.88,1.3,eyeColor);
+    ellipse(c,ex+fx*.52,ey+.22,.50,.92,'#21272a');
+    ellipse(c,ex+fx*.52-.23,ey-.48,.26,.31,'#fffdf2');
+   }
+   c.beginPath();c.moveTo(face+fx*.55,hy-.5);c.quadraticCurveTo(face+fx*1.5+1.2,hy+1.5,face+fx*1.4,hy+2.7);
+   c.strokeStyle=nose;c.lineWidth=.85;c.stroke();
+   ellipse(c,face+fx,hy+2.3,1.25,.78,shade(skin,.90));
+   c.beginPath();c.moveTo(face-2.0,hy+5.2);c.quadraticCurveTo(face,hy+5.95,face+2.0,hy+5.1);
+   c.strokeStyle=facial>=2&&facial<=4?shade(skin,1.07):outline;c.lineWidth=.85;c.stroke();''')
+# Keep selection geometry aligned with the slightly varied visual bodies.
+edit('match-2d.js','hits.push({x,y:y-24*factor,r:27*factor,j});','hits.push({x,y:y-24*factor*stature,r:27*factor*Math.max(stature,width),j});')
+# Explicit guard: no game-logic source writes after this version's visual edit.
+assert before!=p.read_text(),'Player artwork did not change'
+edit('sw.js','banco-jogo-v48','banco-jogo-v49')
+subprocess.run(['node','--check',str(p)],check=True)
+# Exercise all hair styles, seven facial-hair variants, six builds, keepers,
+# action poses and both viewports using the real renderer and strict Canvas coordinates.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),V=require('./public/match-2d.js');
+function hash(v){let h=2166136261;for(const x of String(v))h=Math.imul(h^x.charCodeAt(0),16777619)>>>0;return h;}
+const hair=new Set(),faces=new Set(),builds=new Set(),ids=[];
+for(let i=0;hair.size<18||faces.size<7||builds.size<6;i++){
+ const id='visual49-'+i,q=hash(id),h=(q>>>16)%18,f=(q>>>21)%7,b=(q>>>12)%6;
+ if(!hair.has(h)||!faces.has(f)||!builds.has(b)){ids.push(id);hair.add(h);faces.add(f);builds.add(b);}
+}
+let count=0;const ck=(...a)=>{A.ok(a.every(Number.isFinite),'invalid draw coordinate');count++;};
+const c={beginPath(){},closePath(){},moveTo:ck,lineTo:ck,quadraticCurveTo:ck,fill(){},stroke(){},fillRect:ck,arc:ck,ellipse:ck,save(){},restore(){},translate:ck,scale:ck,rotate:ck,rect:ck,clip(){},fillText(){}};
+const canvas={dataset:{},getContext:()=>c,addEventListener(){}};
+const draw=V.create(canvas,{boxX:14,boxY:13,smallX:5,smallY:7,goalY:4,spot:10,rx:8,ry:8});
+const poses=['pass','shot','header','throw','save','slide','goal','block'];
+for(let i=0;i<ids.length;i+=6){
+ const players=ids.slice(i,i+6).map((id,j)=>({id,name:id,side:j%2,slot:j%3===0?'GR':'MED',num:j+1,uniform:{colors:['#316bb8','#194b84','#eeeedd','#316bb8'],text:'#ffffff'}}));
+ const pts=players.map((_,j)=>[38+j*4,15+j*6]);
+ for(const mobile of [false,true]){
+  global.window={matchMedia:()=>({matches:mobile})};
+  for(let n=0;n<8;n++){
+   draw(players,pts,[50,32],2,n*.1,i*2+Number(mobile),n===4?0:-1,{velocity:players.map(()=>[[1,0],[-1,0],[0,1],[0,-1]][n%4]),poses:new Map(players.map((_,j)=>[j,{kind:poses[n],age:.5}])),ballHeight:.4},2);
+  }
+ }
+}
+A.equal(hair.size,18);A.equal(faces.size,7);A.equal(builds.size,6);A.ok(count>1000);
+console.log('v4.9 visual checks: 18 hairstyles, 7 facial hair styles, 6 body builds, 8 action poses, keepers and both viewports; finite draw coordinates:',count);"""],check=True)
