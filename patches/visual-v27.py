@@ -1799,3 +1799,148 @@ for(const [i,kind] of ['pass','shot','header','throw','save','slide','goal','blo
  }
 }
 A.ok(count>1000);console.log('v5.0: 14 motion tracks, two-link limb constraints, 308 animated frames; draw coordinates OK:',count);"""],check=True)
+
+
+# v5.1 — football intelligence and skill expression, version-gated for old replays.
+edit('engine.js','const cfg={version:11','const cfg={version:12')
+edit('pitch.js','const motion=cfg.version>=9,','const football=cfg.version>=12,motion=cfg.version>=9,')
+# Temporary skill states are held per simulation, not persisted in club data.
+edit('pitch.js',' const ball={x:50,y:32,z:0,vx:0,vy:0,vz:0};',''' const ball={x:50,y:32,z:0,vx:0,vy:0,vz:0};
+ const moves=new Map();let freshTouch=null;
+ function skillMove(p,kind,side=1,duration=3){
+  moves.set(p.j,{id:p.id,kind,side,until:tick+duration});
+  cue(kind,p,{span:duration,dx:dir(p.i),aimX:dir(p.i),dy:side*.8});
+ }
+ function currentMove(p){
+  const m=moves.get(p.j);return football&&m?.id===p.id&&m.until>=tick?m:null;
+ }''')
+# First-touch context: retain direction and actual contact point. Cleared on every acquire.
+edit('pitch.js','  const received=motion&&!owner&&!kick&&!!flight,contactX=ball.x,contactY=ball.y;','''  const received=motion&&!owner&&!kick&&!!flight,contactX=ball.x,contactY=ball.y;
+  const friendly=football&&received&&flight?.pass&&flight.from.i===p.i&&flight.from.j!==p.j;
+  freshTouch=null;''')
+edit('pitch.js','ball.x=received?contactX:p.x;ball.y=received?contactY:p.y;\n }\n function controlHands','''ball.x=received?contactX:p.x;ball.y=received?contactY:p.y;
+  if(friendly&&p.row>0){
+   freshTouch={p:p.j,id:p.id,tick};
+   const [marker,space]=nearest(live(1-p.i).filter(o=>o.row>0),p);
+   const side=marker?(marker.y>p.y?-1:1):(p.y<32?1:-1);
+   const oriented=space>1.3&&p.touch>=61;
+   if(oriented){skillMove(p,'oriented',side,2);p.vx=p.vx*.72+dir(p.i)*.23;p.vy=p.vy*.8+side*.18;}
+   else cue('receive',p,{span:1.2,dx:dir(p.i)});
+  }
+ }
+ function controlHands''')
+# Improve carrier choices using real space, pressure and personal preferences.
+edit('pitch.js','    if(p.row>0&&norm(p.i,p.x)>82)y=clamp(p.y+(32-p.y)*.35,7,57);','''    if(p.row>0&&norm(p.i,p.x)>82)y=clamp(p.y+(32-p.y)*.35,7,57);
+    if(football&&p.row>0){
+     const m=currentMove(p);
+     if(m?.kind==='dribble'){
+      x=clamp(p.x+d*5.2,5,94.5);y=clamp(p.y+m.side*5.7,5,59);
+     }else if(m?.kind==='shield'){
+      x=clamp(p.x+d*1.1,5,95);y=clamp(p.y+m.side*2.4,5,59);
+     }else if(m?.kind==='oriented'){
+      x=clamp(p.x+d*5.8,5,95);y=clamp(p.y+m.side*2.5,5,59);
+     }else if(gap>4.5&&norm(p.i,p.x)>62){
+      // A clear lane into the area is more valuable than a run toward the corner flag.
+      y=clamp(p.y+(32-p.y)*.27,5,59);
+     }
+    }''')
+# Shielding only changes access to the ball; never grant tackle immunity.
+edit('pitch.js','  const edge=(p.defend-v.touch)*(ratings?.005:.004)+(condition(p)-condition(v))*.002;','''  const protection=football?currentMove(v):null;
+  const ballGap=dist(p,ball);
+  const protect=football&&protection?.kind==='shield'?clamp(.035+(v.touch-55)*.0015,.015,.11):0;
+  const edge=(p.defend-v.touch)*(ratings?.005:.004)+(condition(p)-condition(v))*.002
+    -(football?clamp((ballGap-gap)*.055,-.035,.10)+protect:0);''')
+# Ball remains on the far foot when shielding; a defender can still reach it.
+edit('pitch.js','    const bx=clamp(p.x+dx*carrying,4.25,95.75),by=clamp(p.y+dy*carrying,4.27,59.73);','''    const skill=football?currentMove(p):null;
+    const shield=skill?.kind==='shield',feint=skill?.kind==='dribble';
+    const offset=shield?.64:feint?.38:0;
+    const bx=clamp(p.x+dx*carrying-dy*offset*(skill?.side??1),4.25,95.75),
+          by=clamp(p.y+dy*carrying+dx*offset*(skill?.side??1),4.27,59.73);''')
+edit('pitch.js','   if(rival&&tackle(rival,p)){write();continue;}','''   if(football&&rival&&p.row>0&&held>=2&&held%3===2&&gap<4.2&&gap>1.15&&!currentMove(p)){
+    const [fin,opp,long,creative,dribble,retain]=personality(p);
+    const spaceSide=rival.y>p.y?-1:1;
+    const canDribble=norm(p.i,p.x)<88&&p.y+spaceSide*4>5&&p.y+spaceSide*4<59;
+    const flair=clamp(.10+(dribble-45)*.006+(p.touch-60)*.004,.035,.43);
+    if(canDribble&&gap>1.8&&condition(p)>45&&r()<flair)skillMove(p,'dribble',spaceSide,3);
+    else if(gap<2.8&&r()<clamp(.12+retain*.003+(p.touch-60)*.002,.08,.51))skillMove(p,'shield',spaceSide,2);
+   }
+   if(rival&&tackle(rival,p)){write();continue;}''')
+# Better shot choice: preserve strong chances, discourage distant blocked attempts.
+edit('pitch.js','    const adjusted=improved?(openGoal?Math.max(.88,chance):chance*(lane<.9?.32:range>19?.48:.76)):chance;','''    const adjusted=football?(openGoal?Math.max(.92,chance):lane<1.0?chance*.15:range<15&&angle<11?clamp(chance*1.42+.065,0,.81):chance*(range>20?.27:.65)):improved?(openGoal?Math.max(.88,chance):chance*(lane<.9?.32:range>19?.48:.76)):chance;''')
+# A genuine first-time pass or finish requires a just-completed teammate pass.
+edit('pitch.js','   const decision=improved?held>=2&&(held%2===0||held>=9):held>=5&&(held%5===0||held>=22);','''   if(football&&freshTouch?.p===p.j&&freshTouch.id===p.id&&tick-freshTouch.tick===1&&p.row>0){
+    const danger=range<13&&angle<8&&gap>1.8;
+    if(danger&&p.finish>=62&&r()<clamp(.18+(p.finish-60)*.008,.12,.55)){
+     shoot(p,false,false,'firstShot');freshTouch=null;write();continue;
+    }
+    if(gap<4.8&&p.passing>=60&&r()<clamp(.15+(p.vision-60)*.006,.08,.43)){
+     const v=pickPass(p);
+     if(v&&v.d<23&&v.path>2.1&&v.value>10){pass(p,v,'firstPass');freshTouch=null;write();continue;}
+    }
+   }
+   const decision=improved?held>=2&&(held%2===0||held>=9):held>=5&&(held%5===0||held>=22);''')
+# Technique selection, placement and height. Do not change the user's slow passes.
+edit('pitch.js','  if(laws)y=32+(y-32)*(.76);','''  if(laws)y=32+(y-32)*(.76);
+  const style=!football||pen||header?'standard':source==='firstShot'?'firstShot':distance<16&&pressure>1.8?'placed':distance>19?'power':'low';
+  if(football&&!pen&&!header){
+   // Target an open side of the actual goal mouth, with bounded technical error.
+   const corner=GOAL_Y-BALL_R*Y-.27,side=keeper&&keeper.y>32?-1:1;
+   const accuracy=clamp((execution-45)/50,.12,.98);
+   const aim=style==='placed'?corner*.94:style==='firstShot'?corner*.83:corner*.79;
+   y=32+side*aim+roll(.48+(1-accuracy)*.50);
+   y=clamp(y,32-corner,32+corner);
+  }''')
+edit('pitch.js','  if(r()>on)y=32+(r()<.5?-1:1)*(4.15+r()*(3.25+distance*.21));','''  const targetChance=football&&!pen&&!header?clamp(on+(distance<16&&pressure>2?.16:distance<23?.075:0),.09,.94):on;
+  if(r()>targetChance)y=32+(r()<.5?-1:1)*(4.15+r()*(3.25+distance*.21));''')
+edit('pitch.js','  const elevation=y>27&&y<37&&r()<.11?4.3:(distance>=23?2.45:1.55);','''  const elevation=y>27&&y<37&&r()<.11?4.3:(distance>=23?2.45:1.55);
+  const shotHeight=football&&!pen&&!header?(style==='placed'?.55:style==='low'?.35:style==='firstShot'?.9:1.7):physical&&close?1.0:elevation;''')
+edit('pitch.js',"cue(pen?'penalty':header?'header':'shot',p,{dx:dir(p.i),dy:y-ball.y,aimX:gx(p.i)-ball.x,span:4});","cue(pen?'penalty':header?'header':style==='standard'?'shot':style+'Shot'.replace('ShotShot','Shot'),p,{dx:dir(p.i),dy:y-ball.y,aimX:gx(p.i)-ball.x,span:4});")
+# Explicit cue names, preserve original shot label for older versions.
+edit('pitch.js',"style+'Shot'.replace('ShotShot','Shot')","(style==='firstShot'?'firstShot':style+'Shot')")
+edit('pitch.js','height:physical&&close?1.0:elevation,power:pen?13:9.3+execution*.050','height:shotHeight,power:pen?13:9.3+execution*.050')
+# Extra short-pass selection and cue without changing calibrated launch formula.
+edit('pitch.js',"const show=kind==='keeperThrow'?", "const show=football&&kind==='firstPass'?'firstPass':kind==='keeperThrow'?")
+# Use animation metadata only, no clock or speed adjustments.
+edit('match-2d.js','const tracks={','''const tracks={
+ dribble:[[0,0,.14,-.12,.35,0],[.45,-.4,.32,.28,.55,0],[1,.6,.22,-.28,.45,0],[1.65,.35,.12,.15,.25,0],[2.5,0,0,0,0,0]],
+ shield:[[0,0,.3,.2,.6,0],[.65,.12,.5,.28,.82,0],[1.3,.05,.35,.12,.6,0],[2,0,0,0,0,0]],
+ oriented:[[0,.55,.18,-.16,.22,0],[.4,.4,.12,.23,.35,0],[1.15,.12,.05,.12,.15,0],[1.8,0,0,0,0,0]],
+ firstPass:[[-.2,0,0,0,0,0],[0,.92,.16,.12,.35,0],[.4,.42,.1,.08,.2,0],[.85,0,0,0,0,0]],
+ firstShot:[[-.2,0,0,0,0,0],[0,1.35,.4,.25,.6,0],[.45,.82,.22,.15,.3,0],[1.2,0,0,0,0,0]],
+ placedShot:[[-.65,0,0,0,0,0],[-.25,-.6,.15,-.12,.25,0],[0,1.1,.3,.18,.4,0],[.5,.55,.12,.1,.2,0],[1.3,0,0,0,0,0]],
+ lowShot:[[-.55,0,0,0,0,0],[-.25,-.8,.22,-.12,.3,0],[0,1.4,.28,.25,.5,0],[.5,.7,.15,.14,.25,0],[1.5,0,0,0,0,0]],''')
+edit('match-2d.js',"const aliases={penalty:'shot'","const aliases={powerShot:'shot',penalty:'shot'")
+# Add new cue anticipation without changing playback rate.
+edit('match.js',"const early=['shot','penalty','cross','loft','corner','freeKick','clear','keeperKick'].includes(q.kind)?.85:['pass','cutback','keeperThrow','throw','header'].includes(q.kind)?.65:0","const early=['shot','penalty','cross','loft','corner','freeKick','clear','keeperKick','powerShot'].includes(q.kind)?.85:['pass','cutback','keeperThrow','throw','header','placedShot','lowShot'].includes(q.kind)?.65:['firstPass','firstShot'].includes(q.kind)?.20:0")
+edit('sw.js','banco-jogo-v50','banco-jogo-v51')
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# Benchmark matching teams and seeds across version 11 and 12; ensure real cues are generated.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),P=require('./public/pitch.js'),E=require('./public/engine.js'),V=require('./public/match-2d.js');
+const s=E.fresh(312);E.choose(s,'pt1');const f=E.next(s);
+const template=[f.home,f.away].map(id=>{const t=E.team(s,id);const xi=E.lineup(t);return {id,name:t.name,tactic:'equilibrada',xi,bench:t.roster.filter(p=>!xi.some(x=>x.id===p.id)).map(p=>({...p,slot:p.pos}))}});
+const reports={},counts={};const N=16;
+for(const version of [11,12]){
+ let goals=0,shots=0,on=0,passes=0,completed=0;
+ for(let seed=1;seed<=N;seed++){
+  const cfg={version,seed:seed*14173,sides:structuredClone(template)};
+  if(seed%4===0)cfg.sides[0].tactic='posse';if(seed%4===1)cfg.sides[0].tactic='direto';
+  const a=P.simulate(cfg,true),b=P.simulate(cfg);
+  A.deepEqual(a.score,b.score);A.deepEqual(a.stats,b.stats);A.ok(a.precise.every(Number.isFinite));
+  A.equal(a.stats[0].poss+a.stats[1].poss,100);
+  for(const t of a.stats){A.ok(t.passes>=t.complete);A.ok(t.shots>=t.on);passes+=t.passes;completed+=t.complete;shots+=t.shots;on+=t.on;}
+  goals+=a.score[0]+a.score[1];
+  if(version===12)for(const q of a.cues)counts[q.kind]=(counts[q.kind]||0)+1;
+ }
+ reports[version]={goals:goals/N,shots:shots/N,on:on/N,completion:completed/Math.max(1,passes)};
+}
+for(const kind of ['dribble','shield','oriented','firstPass','firstShot','placedShot','lowShot','powerShot']){
+ A.ok(V.motionTrack(kind,0).some(x=>Math.abs(x)>.01));
+ A.ok((counts[kind]||0)>0,'missing simulated cue '+kind);
+}
+A.ok(reports[12].goals>=reports[11].goals,'goals regression');
+const positions=Array.from({length:22},(_,j)=>[j,j===5?25:j===6?50:12+j%11*6,j===5||j===6?32:j<11?7:57]);
+const scenario={owner:5,positions,launch:{x:50,y:32,power:11,height:0,target:6}};
+const run=version=>P.simulate({version,seed:14173,sides:structuredClone(template)},true,scenario);
+const a=run(11),b=run(12);A.equal(a.precise[44],b.precise[44]);A.equal(a.precise[45],b.precise[45]);
+console.log('v5.1 benchmark (16 matches per version)',JSON.stringify(reports),'real cues',JSON.stringify(Object.fromEntries(['dribble','shield','oriented','firstPass','firstShot','placedShot','lowShot','powerShot'].map(k=>[k,counts[k]||0]))),'pass launch unchanged');"""],check=True)
