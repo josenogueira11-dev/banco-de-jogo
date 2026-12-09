@@ -1432,3 +1432,68 @@ const players=[...ids.values()].map((id,j)=>({id,name:id,side:j%2,slot:'MED',num
 const pts=players.map((_,j)=>[37+j%6*5,11+Math.floor(j/6)*20]);
 for(let i=0;i<4;i++)draw(players,pts,[50,32],2,i*.1,0,-1,{velocity:players.map(()=>[[1,0],[-1,0],[0,1],[0,-1]][i])},2);
 console.log('v4.7: initial ball travel ratio',ratio,'12 matches: goals/match',goals/12,'shots/match',shots/12,'pass completion',completed/Math.max(1,passes),'all 18 hairstyles drawn');"""],check=True)
+
+
+# v4.8: strongly readable ball and distance-calibrated pass travel.
+# Version 11 gates simulation changes; versions 9 and 10 continue to reproduce old results.
+edit('engine.js','const cfg={version:10','const cfg={version:11')
+edit('pitch.js','  const reach=D(toX-ball.x,toY-ball.y)||1;\n  if(physical&&height>.5&&!shot&&target){','''  const reach=D(toX-ball.x,toY-ball.y)||1;
+  const launchG=cfg.version>=11&&!shot&&height>.5?G*.64:G;
+  const measured=cfg.version>=11&&!shot&&!!target&&height<=.5;
+  if(physical&&height>.5&&!shot&&target){''')
+edit('pitch.js','const time=(Math.sqrt(2*G*Math.max(.2,height-origin))+Math.sqrt(2*G*height))/G;','const time=(Math.sqrt(2*launchG*Math.max(.2,height-origin))+Math.sqrt(2*launchG*height))/launchG;')
+edit('pitch.js','power=clamp(reach/(time*.94),cfg.version>=10?3.98:4.8,cfg.version>=10?16.18:19.5);','power=clamp(reach/(time*.94),cfg.version>=11?2.75:cfg.version>=10?3.98:4.8,cfg.version>=11?12.94:cfg.version>=10?16.18:19.5);')
+edit('pitch.js','if(cfg.version>=10&&!(physical&&height>.5&&!shot&&target))power*=shot?.86:.83;','''if(cfg.version>=10&&!(physical&&height>.5&&!shot&&target))power*=shot?.86:.83;
+  if(measured)power=clamp(2.8+reach*.085,3.2,6.8);
+  const passDrag=measured?Math.max(.025,(power*power-1.65**2)/(2*Math.max(1,reach))):null;''')
+edit('pitch.js','ball.vz=physical&&height>.5?Math.sqrt(2*G*Math.max(.01,height-origin)):0;','ball.vz=physical&&height>.5?Math.sqrt(2*launchG*Math.max(.01,height-origin)):0;')
+edit('pitch.js','flight={from,source,to:target?.j??null,tx:toX,ty:toY,length:reach,off,pass:!shot,shot,pen,height,moved:0,started:tick};','flight={from,source,to:target?.j??null,tx:toX,ty:toY,length:reach,off,pass:!shot,shot,pen,height,moved:0,started:tick,passDrag,launchG};')
+# Use the gravity selected at launch while a high pass remains in flight.
+p=root/'pitch.js';s=p.read_text()
+a=s.index(' function loose(){');b=s.index('\n function sub(){',a)
+part=s[a:b]
+import re
+part=re.sub(r'\bG\b','gravity',part)
+part=part.replace(' function loose(){',' function loose(){\n  const gravity=cfg.version>=11?(flight?.launchG??G):G;',1)
+s=s[:a]+part+s[b:];p.write_text(s)
+# Constant rolling deceleration is derived from intended distance and desired arrival speed.
+# If a pass misses its receiver, it rolls to a stop instead of being pulled toward the target.
+edit('pitch.js','ball.vx*=factor;ball.vy*=factor;ball.vz=0;','''const rolling=cfg.version>=11&&flight?.passDrag!=null?
+      (step<.10?0:Math.max(0,1-(flight.moved>=flight.length+1?Math.max(.35,flight.passDrag):flight.passDrag)/step)):factor;
+    ball.vx*=rolling;ball.vy*=rolling;ball.vz=0;''')
+# Bigger, clearer ball; no change to physical ball radius or player movement/clock.
+edit('match-2d.js','const r=clamp(cam.k*.25625,2.625,5.125),ballY','const r=clamp(cam.k*.410,4.2,8.2),ballY')
+edit('match-2d.js',"ellipse(c,x,y,r,r,'#faf6e5','#303732',.75);","ellipse(c,x,y,r,r,'#fffdf3','#27322a',1.25);")
+edit('match-2d.js','  let ballDrawn=false;\n  for(const q of visible){','  const overlay=held||owner>=0||height>1.3;\n  let ballDrawn=false;\n  for(const q of visible){')
+edit('match-2d.js','if(!held&&!ballDrawn&&a[1]>by){football();ballDrawn=true;}','if(!overlay&&!ballDrawn&&a[1]>by){football();ballDrawn=true;}')
+edit('sw.js','banco-jogo-v47','banco-jogo-v48')
+for js in root.glob('*.js'):
+ subprocess.run(['node','--check',str(js)],check=True)
+# Compare target-directed passes in empty lanes: initial travel and arrival over multiple distances.
+subprocess.run(['node','-e',"""const A=require('node:assert/strict'),P=require('./public/pitch.js'),E=require('./public/engine.js');
+const s=E.fresh(312);E.choose(s,'pt1');const f=E.next(s);
+const template=[f.home,f.away].map(id=>{const t=E.team(s,id);const xi=E.lineup(t);return {id,name:t.name,tactic:'equilibrada',xi,bench:t.roster.filter(p=>!xi.some(x=>x.id===p.id)).map(p=>({...p,slot:p.pos}))}});
+const reports=[];
+for(const distance of [12,25,45]){
+ const positions=Array.from({length:22},(_,j)=>[j,j===5?25:j===6?25+distance:12+j%11*6,j===5||j===6?32:j<11?7:57]);
+ const fixture={owner:5,positions,launch:{x:25+distance,y:32,power:7.9+distance*.15,height:0,target:6}};
+ const run=v=>P.simulate({version:v,seed:14173,sides:structuredClone(template)},true,fixture);
+ const old=run(10),now=run(11),travel=a=>Math.hypot(a.precise[44]-25,a.precise[45]-32);
+ const ratio=travel(now)/travel(old);A.ok(ratio>.28&&ratio<.70,'ground pass ratio '+distance+': '+ratio);
+ reports.push({distance,v10:travel(old),v11:travel(now),ratio});
+}
+const positions=Array.from({length:22},(_,j)=>[j,j===5?25:j===6?60:12+j%11*6,j===5||j===6?32:j<11?7:57]);
+const air={owner:5,positions,launch:{x:60,y:32,height:5,power:12,target:6}};
+const fly=v=>P.simulate({version:v,seed:14173,sides:structuredClone(template)},true,air);
+const a10=fly(10),a11=fly(11),airRatio=(a11.precise[44]-25)/(a10.precise[44]-25);A.ok(airRatio>.65&&airRatio<.95,'air ratio '+airRatio);
+let goals=0,shots=0,passes=0,completed=0;
+for(let seed=1;seed<=12;seed++){
+ const cfg={version:11,seed:seed*14173,sides:structuredClone(template)};
+ if(seed%4===0)cfg.sides[0].tactic='posse';if(seed%4===1)cfg.sides[0].tactic='direto';
+ const a=P.simulate(cfg,true),b=P.simulate(cfg);
+ A.deepEqual(a.score,b.score);A.deepEqual(a.stats,b.stats);A.equal(a.precise.length,(a.end+1)*48);
+ A.ok(a.precise.every(Number.isFinite));A.equal(a.stats[0].poss+a.stats[1].poss,100);
+ for(const t of a.stats){A.ok(t.passes>=t.complete);A.ok(t.shots>=t.on);passes+=t.passes;completed+=t.complete;shots+=t.shots;}
+ goals+=a.score[0]+a.score[1];
+}
+console.log('v4.8 controlled ground passes:',JSON.stringify(reports),'aerial ratio',airRatio,'12 matches: goals/match',goals/12,'shots/match',shots/12,'completion',completed/Math.max(1,passes));"""],check=True)
